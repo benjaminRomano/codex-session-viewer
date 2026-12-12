@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { chromium } from '@playwright/test';
-import { readdir, stat, mkdir, writeFile } from 'node:fs/promises';
+import { readdir, lstat, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { createServer } from 'vite';
@@ -20,7 +20,7 @@ if (args.includes('--help')) {
   npm run bench:browser -- --directory ~/.codex --limit 50 --url http://127.0.0.1:5173
 
 Options: --directory PATH, --active-only, --archived-only, --limit N, --root SESSION_ID,
-         --workers N, --url VITE_DEV_URL, --output REPORT_PATH, --headed.
+         --workers N, --before ISO_TIMESTAMP, --url VITE_DEV_URL, --output REPORT_PATH, --headed.
 
 Only sessions/, archived_sessions/, and session_index.jsonl are admitted.
 The report contains aggregate timings and counts, never session content or titles.`);
@@ -37,10 +37,14 @@ if (!(limit > 0) || !(workers > 0 && workers <= 16 && Number.isInteger(workers))
   throw new Error('Use a positive limit and 1–16 workers.');
 if (args.includes('--active-only') && args.includes('--archived-only'))
   throw new Error('Choose either active-only or archived-only.');
+const diskStart = performance.now();
+const before = value('--before') ? Date.parse(value('--before')) : Infinity;
+if (Number.isNaN(before)) throw new Error('Expected an ISO timestamp');
 const files = [];
 async function walk(folder, prefix) {
   let entries;
   try {
+    if (!(await lstat(folder)).isDirectory()) return;
     entries = await readdir(folder, { withFileTypes: true });
   } catch (error) {
     if (error.code === 'ENOENT') return;
@@ -50,9 +54,14 @@ async function walk(folder, prefix) {
     const absolute = path.join(folder, entry.name);
     const relative = `${prefix}/${entry.name}`;
     if (entry.isDirectory()) await walk(absolute, relative);
-    else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
-      const info = await stat(absolute);
-      files.push({ absolute, relative, bytes: info.size });
+    else if (
+      entry.isFile() &&
+      entry.name.endsWith('.jsonl') &&
+      (!isReal || entry.name.startsWith('rollout-'))
+    ) {
+      const info = await lstat(absolute);
+      if (info.isFile() && info.mtimeMs < before)
+        files.push({ absolute, relative, bytes: info.size });
     }
   }
 }
@@ -70,15 +79,19 @@ if (!rolloutCount)
 if (isReal) {
   const indexPath = path.join(directory, 'session_index.jsonl');
   try {
-    const info = await stat(indexPath);
-    files.push({ absolute: indexPath, relative: 'session_index.jsonl', bytes: info.size });
+    const info = await lstat(indexPath);
+    if (info.isFile())
+      files.push({ absolute: indexPath, relative: 'session_index.jsonl', bytes: info.size });
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
 }
+const inventoryMs = performance.now() - diskStart;
 let server;
 let browser;
 const url = value('--url') ?? 'http://127.0.0.1:5175';
+if (isReal && value('--url'))
+  throw new Error('For private inputs use the built-in loopback server.');
 const output = path.resolve(value('--output') ?? 'outputs/benchmarks/browser.json');
 try {
   if (!value('--url')) {
@@ -91,6 +104,7 @@ try {
     await server.listen();
   }
   const launch = {
+    args: ['--enable-precise-memory-info'],
     headless: !args.includes('--headed'),
     channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome',
   };
@@ -159,7 +173,8 @@ try {
       const selected = [...input.files];
       selected.forEach((file, index) =>
         Object.defineProperty(file, 'webkitRelativePath', {
-          value: `.codex/${relativePaths[index]}`,
+          value:
+            '.codex/' + relativePaths[index].replace('sessions/demo-', 'sessions/rollout-demo-'),
         }),
       );
       localStorage.removeItem('codex-session-viewer:metadata');
@@ -217,6 +232,38 @@ try {
         const root = requestedRoot
           ? warm.sessions.find((entry) => entry.id === requestedRoot)
           : (candidates[0] ?? warm.sessions[0]);
+        const samples = [];
+        const roots = warm.sessions
+          .filter((x) => !x.parentId && x.turnCount)
+          .sort((a, b) => a.size - b.size);
+        for (const entry of new Set([
+          roots.find((x) => x.size > 200000) ?? roots[0],
+          roots.at(-1),
+        ])) {
+          if (!entry) continue;
+          const runs = [];
+          for (let i = 0; i < 2; i++) {
+            const start = performance.now();
+            const parsed = (await store.loadGraph(entry.id, { mode: 'lazy' })).sessions.get(
+              entry.id,
+            );
+            const loadMs = performance.now() - start;
+            if (!parsed) throw new Error('Sample did not load');
+            const last = parsed.spans.findLast((s) => s.sourceLine && s.callId);
+            const click = performance.now();
+            if (last)
+              await store.loadDetails(entry.id, {
+                sourceLine: last.sourceLine,
+                outputLine: last.outputLine,
+              });
+            runs.push({
+              loadMs,
+              detailMs: last ? performance.now() - click : null,
+              heapMB: performance.memory.usedJSHeapSize / 1e6,
+            });
+          }
+          samples.push({ bytes: entry.size, runs });
+        }
         let graph = null;
         if (root) {
           const lazyStart = performance.now();
@@ -299,6 +346,7 @@ try {
             coldLongestTaskMs: Math.max(0, ...coldLongTasks),
             longestTaskMs: Math.max(0, ...longTasks),
           },
+          samples,
           graph,
         };
       } finally {
@@ -314,6 +362,7 @@ try {
     source: isReal ? 'local' : 'demo',
     includesArchives: isReal && !args.includes('--active-only'),
     includesActive: !args.includes('--archived-only'),
+    inventoryMs,
     browser: browser.version(),
     platform: process.platform,
     architecture: process.arch,
@@ -323,7 +372,15 @@ try {
   await writeFile(output, `${JSON.stringify(result, null, 2)}\n`);
   console.log(JSON.stringify(result, null, 2));
   console.log(`Aggregate report saved to ${path.relative(process.cwd(), output)}`);
-  if (report.cold.errors || report.warm.errors) process.exitCode = 1;
+  if (report.cold.errors || report.warm.errors || report.graph?.errors) process.exitCode = 1;
+  if (
+    !isReal &&
+    (report.warm.cacheHits !== rolloutCount ||
+      report.cold.milliseconds > 3000 ||
+      report.warm.milliseconds > 500 ||
+      report.samples.some((s) => s.runs.some((r) => r.loadMs > 2000)))
+  )
+    throw new Error('Synthetic browser load or metadata reuse exceeded budget');
 } finally {
   await browser?.close();
   await server?.close();

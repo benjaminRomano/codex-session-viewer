@@ -1,6 +1,7 @@
+import { detailInput } from './record-index';
 import type { ParsedSession, SessionMetadata } from '../types';
 
-export const PARSER_VERSION = 'session-parser-v1-stream-11';
+export const PARSER_VERSION = 'trace-v2-4';
 export interface ParseOptions {
   signal?: AbortSignal;
   onBytes?: (bytes: number) => void;
@@ -57,6 +58,7 @@ export function abortError(): DOMException {
 
 /** A bounded worker pool. Files are cloned as browser file references, never giant strings. */
 export class ParserPool implements ParserService {
+  private readonly offsets = new WeakMap<File, Float64Array>();
   private readonly slots: Slot[] = [];
   private readonly queue: Job[] = [];
   private sequence = 0;
@@ -84,7 +86,8 @@ export class ParserPool implements ParserService {
     selector: DetailSelector,
     options: ParseOptions = {},
   ): Promise<SessionDetail> {
-    return this.submit('details', file, options, selector) as Promise<SessionDetail>;
+    const input = detailInput(file, selector, this.offsets.get(file));
+    return this.submit('details', input.file, options, input.selector) as Promise<SessionDetail>;
   }
 
   dispose(): void {
@@ -105,6 +108,7 @@ export class ParserPool implements ParserService {
         error?: string;
         aborted?: boolean;
         bytes?: number;
+        offsets?: Float64Array;
       }>,
     ) => {
       const data = event.data;
@@ -114,6 +118,7 @@ export class ParserPool implements ParserService {
         if (!job.settled) job.options.onBytes?.(data.bytes);
         return;
       }
+      if (data.offsets && !job.settled) this.offsets.set(job.file, data.offsets);
       this.finish(
         job,
         data.result,

@@ -379,7 +379,7 @@ const richInput =
     .join('\n') + '\n';
 const richSession = JSON.parse(parse_session(richInput));
 assert.deepEqual(richSession, native(richInput));
-assert.equal(richSession.spans.find((span) => span.callId === 'reasoning').name, 'Inference');
+assert.equal(richSession.spans.find((span) => span.callId === 'reasoning').name, 'Reasoning');
 assert.match(
   richSession.spans.find((span) => span.callId === 'failed-command').output,
   /Recorded structured error/,

@@ -70,7 +70,7 @@ fn log_orders_messages_calls_results_and_keeps_valid_span_references() {
 }
 
 #[test]
-fn log_falls_back_to_actual_turn_prompt_and_reads_older_analysis_json() {
+fn log_points_to_recorded_user_message_and_reads_older_analysis_json() {
     let input = record(0, "session_meta", json!({"id":"root"}))
         + &record(
             1,
@@ -92,10 +92,9 @@ fn log_falls_back_to_actual_turn_prompt_and_reads_older_analysis_json() {
         .log_entries
         .iter()
         .find(|e| {
-            parsed
-                .spans
-                .iter()
-                .any(|span| span.id == e.span_id && span.track == "turns")
+            parsed.spans.iter().any(|span| {
+                span.id == e.span_id && span.track == "messages" && span.source_line == Some(4)
+            })
         })
         .unwrap();
     assert_eq!(fallback.role, "user");

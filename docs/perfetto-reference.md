@@ -66,19 +66,13 @@ Codex track modeling, and layout code are original adaptations.
 
 Each agent is one group, named only by its agent name/path. Track intervals are sorted and partitioned using a
 min-heap in `O(n log n + n log k)`, where `k` is maximum overlap. Independent
-overlaps get separate 20 px lanes within one logical track with one label and
+overlaps get separate 22 px lanes within one logical track with one label and
 one bottom separator. Group headers are 22 px, and the label column is 150 px. Concurrent tool calls remain selectable.
 Positions are indexed by span ID for linked navigation.
 
 The scrolling canvas is only the size of the visible viewport; it is never a
 canvas the height of the full trace. Binary search finds the first visible row
-and the first relevant span in each nonoverlapping lane. Subpixel slices sharing
-one pixel are coalesced visually, except selected and critical slices. The
-selection model retains each original span. Layout and overview density are
-memoized independently of pointer movement and pan/zoom.
-
-The overview uses a difference array, so creating its density histogram takes
-`O(n + width)` instead of visiting every covered pixel for every span. The DOM
+and the first relevant span in each nonoverlapping lane. Short events receive a minimum width. The overview shows a Rust sweep of concurrent agent turns, with selected spans and blocking segments drawn separately. Multiple concurrent turns of one agent count once. The display describes active turn windows, including waits. The DOM
 does not contain one element per trace span. The focused canvas supports arrow
 keys to select spans, Shift to extend selection, Home/End to jump, and Enter to
 inspect the selected agent. A screen-reader status announces the selected span;
@@ -112,7 +106,7 @@ and rendering with a real session graph.
 - `frontend/timeline_page/flow_events_renderer.ts` supplies 2 px ordinary and
   3 px focused stroke widths. Those widths are retained. User-selected brighter
   orange (`#e88718`, focused `#d66a00`) replaces the thin blue-gray adaptation;
-  unrelated flows keep 55% opacity so they remain readable while selecting a span.
+  selected links use the darker stroke.
   The critical path stays red and its visibility is owned by the application.
 - Hover now presents one compact line: duration followed by span name. Track,
   status, and other details belong in the selected-span dock. Pressing F clears

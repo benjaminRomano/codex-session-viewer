@@ -14,20 +14,26 @@ interface CriticalSegment {
   duration: number;
 }
 export interface EngineAnalysis {
+  parallelism: {
+    peak: number;
+    overlapMs: number;
+    windows: { start: number; end: number; agents: number }[];
+  };
   flows: Flow[];
   path: {
     segments: CriticalSegment[];
     total: number;
     observed: number;
     inferred: number;
-    suggestions: string[];
+
     statistics: OperationStatistic[];
   };
   statistics: OperationStatistic[];
 }
 const empty: EngineAnalysis = {
+  parallelism: { peak: 0, overlapMs: 0, windows: [] },
   flows: [],
-  path: { segments: [], total: 0, observed: 0, inferred: 0, suggestions: [], statistics: [] },
+  path: { segments: [], total: 0, observed: 0, inferred: 0, statistics: [] },
   statistics: [],
 };
 
@@ -68,7 +74,9 @@ export function useEngineAnalysis(sessions: ParsedSession[], rootId: string, ran
     // Operation payloads are for the details pane and do not enter graph analysis.
     const compact = sessions.map(({ logEntries: _logEntries, ...s }) => ({
       ...s,
-      spans: s.spans.map(({ code: _code, output: _output, args: _args, ...span }) => span),
+      spans: s.spans.map(({ code: _code, output: _output, args: _args, ...span }) =>
+        span.track === 'agent_wait' ? { ...span, output: _output } : span,
+      ),
     }));
     worker.current?.postMessage({
       id,

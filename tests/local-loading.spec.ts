@@ -152,7 +152,7 @@ test('restores a real directory handle and persistent metadata after reload', as
     // This tests IndexedDB persistence without replacing the user's native folder permission.
     const root = await navigator.storage.getDirectory();
     const sessions = await root.getDirectoryHandle('sessions', { create: true });
-    const file = await sessions.getFileHandle('persistent.jsonl', { create: true });
+    const file = await sessions.getFileHandle('rollout-persistent.jsonl', { create: true });
     const writer = await file.createWritable();
     await writer.write(
       JSON.stringify({

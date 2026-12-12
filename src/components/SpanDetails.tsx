@@ -124,9 +124,9 @@ export function SpanDetails({
   );
   useEffect(() => {
     setPages([]);
-    if (sourceLine || span.outputLine || span.callId) void fetchPage();
+    if (!span.usage && (sourceLine || span.outputLine || span.callId)) void fetchPage();
     return () => request.current?.abort();
-  }, [span.id, sourceLine, span.outputLine, span.callId, fetchPage]);
+  }, [span.id, span.usage, sourceLine, span.outputLine, span.callId, fetchPage]);
   const fallback: SessionDetail = {
     code: span.code,
     args: span.args,
@@ -152,10 +152,62 @@ export function SpanDetails({
                 session?.metadata.agentPath?.split('/').at(-1) ||
                 'Main agent'}
             </dd>
+            <dt>Evidence</dt>
+            <dd>
+              {span.track === 'gap'
+                ? 'No timed operation covers this interval. It may include model work, queueing or recording delay.'
+                : span.track === 'turns'
+                  ? 'Turn lifecycle' +
+                    (turn?.terminalLine
+                      ? ' · terminal line ' + turn.terminalLine
+                      : ' · no terminal record')
+                  : span.usage
+                    ? 'Response usage recorded on line ' +
+                      sourceLine +
+                      ' · request timing unavailable'
+                    : span.timingLine
+                      ? 'Item lifecycle · line ' + span.timingLine
+                      : 'Rollout observation' +
+                        (sourceLine ? ' · line ' + sourceLine : '') +
+                        (span.outputLine && span.outputLine !== sourceLine
+                          ? ' → ' + span.outputLine
+                          : '')}
+            </dd>
             <dt>Start</dt>
-            <dd>{new Date(span.startTime).toISOString()}</dd>
+            <dd>
+              {Math.abs(span.startTime) <= 8.64e15
+                ? new Date(span.startTime).toISOString()
+                : 'Unknown'}
+            </dd>
+            {span.elapsedMs != null && (
+              <>
+                <dt>Reported</dt>
+                <dd>{formatDuration(span.elapsedMs)}</dd>
+              </>
+            )}
             <dt>Duration</dt>
             <dd>{formatDuration(span.endTime - span.startTime)}</dd>
+            {span.track === 'turns' && turn?.durationMs != null && (
+              <>
+                <dt>Reported</dt>
+                <dd>{formatDuration(turn.durationMs)}</dd>
+              </>
+            )}
+            {span.track === 'turns' && turn?.firstTokenMs != null && (
+              <>
+                <dt>First token</dt>
+                <dd>{formatDuration(turn.firstTokenMs)} from turn start</dd>
+              </>
+            )}
+            {span.usage &&
+              Object.entries(span.usage)
+                .filter(([, v]) => v != null)
+                .map(([k, v]) => (
+                  <div className="usage-row" key={k}>
+                    <dt>{k}</dt>
+                    <dd>{String(v)}</dd>
+                  </div>
+                ))}
           </dl>
         </>
       )}

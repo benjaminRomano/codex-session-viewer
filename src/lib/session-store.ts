@@ -1,3 +1,5 @@
+import { TraceCache } from './trace-cache';
+import type { LocalHost } from './local-host';
 import type { ParsedSession, SessionEntry, SessionMetadata } from '../types';
 import {
   abortError,
@@ -11,7 +13,7 @@ import {
 
 export interface SessionIndex {
   sessions: SessionEntry[];
-  source: 'directory' | 'files';
+  source: 'directory' | 'files' | 'local';
   cacheHits: number;
   fileCount: number;
   errors: string[];
@@ -183,6 +185,32 @@ async function drainConcurrent<T>(
 }
 
 export class SessionStore {
+  private traces = new TraceCache();
+  private host?: LocalHost;
+  async openHost(host: LocalHost, options: ScanOptions = {}): Promise<SessionIndex> {
+    this.cancel();
+    this.host = host;
+    this.directory = undefined;
+    this.source = 'local';
+    this.traces = new TraceCache();
+    this.refs.clear();
+    this.entries.clear();
+    this.titles.clear();
+    const listing = await host.list(options.signal);
+    check(options.signal);
+    for (const entry of listing.sessions) {
+      if (!this.entries.has(entry.id) || !entry.archived) this.entries.set(entry.id, entry);
+      this.titles.set(entry.id, this.entries.get(entry.id)!.title);
+    }
+    return {
+      source: 'local',
+      sessions: this.sessions,
+      cacheHits: listing.cacheHits,
+      fileCount: listing.sessions.length,
+      errors: listing.errors ? [listing.errors + ' unreadable rollout files'] : [],
+    };
+  }
+
   private directory?: FileSystemDirectoryHandle;
   private folderId = '';
   private refs = new Map<string, FileRef>();
@@ -259,8 +287,10 @@ export class SessionStore {
     check(signal);
     this.cancel();
     this.directory = handle;
+    this.host = undefined;
     this.source = 'directory';
     this.uploadCache = undefined;
+    this.traces = new TraceCache();
     this.refs.clear();
     this.entries.clear();
     this.titles.clear();
@@ -319,9 +349,11 @@ export class SessionStore {
     check(options.signal);
     this.cancel();
     this.directory = undefined;
+    this.host = undefined;
     this.source = 'files';
     this.folderId = `upload:${crypto.randomUUID()}`;
     this.uploadCache = { entries: {}, touched: Date.now() };
+    this.traces = new TraceCache();
     this.refs.clear();
     this.entries.clear();
     this.titles.clear();
@@ -396,14 +428,27 @@ export class SessionStore {
     check(options.signal);
     this.cancel();
     this.directory = undefined;
+    this.host = undefined;
     this.source = 'files';
     this.folderId = `upload:${crypto.randomUUID()}`;
     this.uploadCache = { entries: {}, touched: Date.now() };
+    this.traces = new TraceCache();
     this.refs.clear();
     this.entries.clear();
     this.titles.clear();
     let indexFile: File | undefined;
     for (const file of Array.from(files as ArrayLike<File>)) {
+      // Only explicit picks and drops lack a relative path. Generate unique
+      // handles even when two files from different folders share a basename.
+      if (
+        !file.webkitRelativePath &&
+        /^[^/]+[.]jsonl$/i.test(file.name) &&
+        file.name !== 'session_index.jsonl'
+      ) {
+        const path = 'sessions/import-' + this.refs.size + '/' + file.name;
+        this.refs.set(path, { path, file, getFile: () => Promise.resolve(file) });
+        continue;
+      }
       const relative = file.webkitRelativePath || file.name;
       const parts = relative.split('/');
       if (!['sessions', 'archived_sessions', 'session_index.jsonl'].includes(parts[0])) {
@@ -413,7 +458,7 @@ export class SessionStore {
       if (path === 'session_index.jsonl') indexFile = file;
       if (
         (path.startsWith('sessions/') || path.startsWith('archived_sessions/')) &&
-        path.endsWith('.jsonl')
+        /^rollout-.+\.jsonl$/.test(parts.at(-1) ?? '')
       ) {
         this.refs.set(path, { path, file, getFile: () => Promise.resolve(file) });
       }
@@ -427,6 +472,7 @@ export class SessionStore {
   }
 
   async scan(options: ScanOptions = {}): Promise<SessionIndex> {
+    if (this.host) return this.openHost(this.host, options);
     this.scanAbort?.abort();
     const controller = new AbortController();
     this.scanAbort = controller;
@@ -453,6 +499,7 @@ export class SessionStore {
       });
     try {
       if (this.directory) {
+        this.traces = new TraceCache();
         this.refs.clear();
         this.titles.clear();
         emit('discovering');
@@ -630,6 +677,7 @@ export class SessionStore {
       throw new Error('Full selected details are unavailable in this parser.');
     const entry = this.entries.get(sessionId);
     const ref = entry && this.refs.get(entry.path);
+    if (entry && this.host) return this.host.detail(entry.path, selector, options.signal);
     if (!ref) throw new Error('The selected session is not available in this directory.');
     const controller = new AbortController();
     this.detailAbort = controller;
@@ -638,7 +686,7 @@ export class SessionStore {
     if (options.signal?.aborted) controller.abort();
     try {
       check(controller.signal);
-      let file = await ref.getFile();
+      let file = ref.file ?? (await ref.getFile());
       check(controller.signal);
       try {
         const detail = await this.parser.loadDetails(file, selector, {
@@ -658,6 +706,7 @@ export class SessionStore {
         )
           throw error;
         file = fresh;
+        ref.file = fresh;
         const detail = await this.parser.loadDetails(file, selector, {
           ...options,
           signal: controller.signal,
@@ -680,6 +729,38 @@ export class SessionStore {
   dispose(): void {
     this.cancel();
     this.parser.dispose?.();
+  }
+
+  private async readTrace(ref: FileRef, signal: AbortSignal) {
+    let file = await ref.getFile();
+    check(signal);
+    if (ref.file && file.size === ref.file.size && file.lastModified === ref.file.lastModified) {
+      const cached = this.traces.get(ref.file);
+      if (cached) return cached;
+    }
+    let parsed: ParsedSession;
+    try {
+      parsed = await this.parser.parseSession(file, { signal });
+    } catch (error) {
+      const failure = `${error instanceof Error ? error.name : ''}: ${message(error)}`;
+      if (
+        isAbort(error) ||
+        !this.directory ||
+        !/NotReadableError|NotFoundError|file.*(?:read|found)|network error/i.test(failure)
+      )
+        throw error;
+      check(signal);
+      // An active rollout can change during streaming. Native handles can refresh
+      // the snapshot once; uploaded File objects require another user selection.
+      const fresh = await ref.getFile();
+      check(signal);
+      file = fresh;
+      parsed = await this.parser.parseSession(fresh, { signal });
+    }
+    check(signal);
+    ref.file = file;
+    this.traces.put(file, parsed);
+    return parsed;
   }
 
   private async expandGraph(initial: string[], options: GraphOptions): Promise<SessionGraph> {
@@ -715,7 +796,7 @@ export class SessionStore {
           visited.add(id);
           const entry = this.entries.get(id);
           const ref = entry && this.refs.get(entry.path);
-          if (!entry || !ref) {
+          if (!entry || (!ref && !this.host)) {
             if (!graph.missing.includes(id)) graph.missing.push(id);
             emit();
             return;
@@ -723,27 +804,12 @@ export class SessionStore {
           graph.loading++;
           emit();
           try {
-            const file = await ref.getFile();
+            const raw = this.host
+              ? (this.traces.get(entry) ?? (await this.host.trace(entry.path, signal)))
+              : await this.readTrace(ref!, signal);
             check(signal);
-            let parsed: ParsedSession;
-            try {
-              parsed = await this.parser.parseSession(file, { signal });
-            } catch (error) {
-              const failure = `${error instanceof Error ? error.name : ''}: ${message(error)}`;
-              if (
-                isAbort(error) ||
-                !this.directory ||
-                !/NotReadableError|NotFoundError|file.*(?:read|found)|network error/i.test(failure)
-              )
-                throw error;
-              check(signal);
-              // An active rollout can change during streaming. Native handles can refresh
-              // the snapshot once; uploaded File objects require another user selection.
-              const fresh = await ref.getFile();
-              check(signal);
-              parsed = await this.parser.parseSession(fresh, { signal });
-            }
-            check(signal);
+            if (this.host) this.traces.put(entry, raw);
+            const parsed = { ...raw, metadata: { ...raw.metadata } };
             if (parsed.metadata.id !== id)
               throw new Error('Session identity changed; refresh the session index.');
             if (this.titles.has(id)) parsed.metadata.title = this.titles.get(id)!;
@@ -873,7 +939,7 @@ export class SessionStore {
       check(signal);
       const childPath = `${path}/${child.name}`;
       if (child.kind === 'directory') await this.enumerate(child, childPath, signal);
-      else if (child.name.endsWith('.jsonl')) {
+      else if (/^rollout-.+\.jsonl$/.test(child.name)) {
         const fileHandle = child;
         this.refs.set(childPath, { path: childPath, getFile: () => fileHandle.getFile() });
       }

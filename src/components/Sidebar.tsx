@@ -190,11 +190,6 @@ export function Sidebar(p: SidebarProps) {
           <button className="back-to-sessions" onClick={p.onBack}>
             <ArrowLeft size={14} /> All sessions
           </button>
-          <div className="scope-title">
-            {p.entries.find((s) => s.id === p.rootId)?.title ||
-              root?.metadata.title ||
-              'Loading session…'}
-          </div>
           <div className="scope-toolbar">
             <span>
               {p.sessions.length} agent{p.sessions.length !== 1 && 's'}

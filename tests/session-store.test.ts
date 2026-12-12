@@ -20,7 +20,7 @@ function metadata(id: string, children: string[] = [], parentId?: string): Sessi
   };
 }
 function rollout(meta: SessionMetadata, modified = 123): File {
-  return new File([JSON.stringify(meta)], `.codex/sessions/${meta.id}.jsonl`, {
+  return new File([JSON.stringify(meta)], `.codex/sessions/rollout-${meta.id}.jsonl`, {
     lastModified: modified,
   });
 }
@@ -69,7 +69,11 @@ describe('metadata loading', () => {
     let reads = 0;
     const scoped = {
       async *values() {
-        yield { kind: 'file', name: 'a.jsonl', getFile: async () => (++reads === 1 ? old : fresh) };
+        yield {
+          kind: 'file',
+          name: 'rollout-a.jsonl',
+          getFile: async () => (++reads === 1 ? old : fresh),
+        };
       },
     };
     const handle = {
@@ -111,7 +115,7 @@ describe('metadata loading', () => {
   it('opens only the two rollout directories and session index through native handles', async () => {
     const calls: string[] = [];
     let file = rollout(metadata('a'));
-    const fileHandle = { kind: 'file', name: 'a.jsonl', getFile: async () => file };
+    const fileHandle = { kind: 'file', name: 'rollout-a.jsonl', getFile: async () => file };
     const sessionsHandle = {
       kind: 'directory',
       name: 'sessions',
@@ -169,9 +173,13 @@ describe('metadata loading', () => {
   it('does not share metadata between same-named uploaded directories with identical file stats', async () => {
     const parser = new TestParser();
     const store = new SessionStore(parser);
-    const first = new File([JSON.stringify(metadata('a'))], '.codex/sessions/shared.jsonl', {
-      lastModified: 123,
-    });
+    const first = new File(
+      [JSON.stringify(metadata('a'))],
+      '.codex/sessions/rollout-shared.jsonl',
+      {
+        lastModified: 123,
+      },
+    );
     const second = new File([JSON.stringify(metadata('b'))], first.name, {
       lastModified: first.lastModified,
     });
@@ -197,7 +205,7 @@ describe('metadata loading', () => {
           'upload:.codex': {
             touched: 1,
             entries: {
-              'sessions/a.jsonl': {
+              'sessions/rollout-a.jsonl': {
                 size: rollout(metadata('a')).size,
                 modified: 123,
                 metadata: metadata('a'),
@@ -215,7 +223,7 @@ describe('metadata loading', () => {
       async *values() {
         yield {
           kind: 'file',
-          name: 'native.jsonl',
+          name: 'rollout-native.jsonl',
           getFile: async () => rollout(metadata('native')),
         };
       },
@@ -236,7 +244,9 @@ describe('metadata loading', () => {
     };
     expect(Object.keys(saved.folders)).toHaveLength(1);
     expect(Object.keys(saved.folders)[0]).not.toContain('upload:');
-    expect(Object.keys(Object.values(saved.folders)[0].entries)).toEqual(['sessions/native.jsonl']);
+    expect(Object.keys(Object.values(saved.folders)[0].entries)).toEqual([
+      'sessions/rollout-native.jsonl',
+    ]);
     expect((await store.scan()).cacheHits).toBe(1);
   });
 
@@ -284,7 +294,10 @@ describe('metadata loading', () => {
   it('reports malformed files without hiding valid sessions', async () => {
     const progress: number[] = [];
     const result = await new SessionStore(new TestParser()).openFiles(
-      [rollout(metadata('a')), new File(['broken'], '.codex/archived_sessions/broken.jsonl')],
+      [
+        rollout(metadata('a')),
+        new File(['broken'], '.codex/archived_sessions/rollout-broken.jsonl'),
+      ],
       { onProgress: (value) => progress.push(value.completed) },
     );
     expect(result.sessions.map((session) => session.id)).toEqual(['a']);
@@ -302,7 +315,7 @@ describe('agent graph loading', () => {
       async *values() {
         yield {
           kind: 'file',
-          name: 'root.jsonl',
+          name: 'rollout-root.jsonl',
           getFile: async () => (++reads <= 2 ? original : fresh),
         };
       },
@@ -332,6 +345,10 @@ describe('agent graph loading', () => {
     expect(graph.sessions.get('root')?.metadata.turnCount).toBe(2);
     expect(attempts).toBe(2);
     expect(reads).toBe(3);
+    // Unchanged snapshots are served from the trace cache.
+    await store.loadGraph('root');
+    expect(attempts).toBe(2);
+    await store.openDirectory(handle);
     parser.parseSession = async () => {
       attempts++;
       throw new DOMException('Still unavailable', 'NotReadableError');

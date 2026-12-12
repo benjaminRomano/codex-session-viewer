@@ -4,21 +4,21 @@ See where your Codex sessions spend time. Follow model activity, tool calls, wai
 and sub-agent communication on a Perfetto-style timeline, then jump into the
 corresponding conversation or code.
 
-The viewer processes your files locally in your browser. A Rust engine parses your
-existing JSONL rollouts in browser workers; React presents the trace. There is no session upload service,
-account setup, or API key.
+Open existing JSONL files in the browser with Rust/WASM, or run a native Rust
+catalog on your own machine. The hosted viewer has no session upload endpoint.
+Treat shared rollouts as sensitive. A file can include prompts, paths, code and command output.
 
 ## What you can explore
 
 - **Sessions and archives.** Search top-level threads by title, inspect their
   model, turn count and descendants, then focus on a whole session, one turn or
   a particular agent.
-- **Parallel work.** Each agent has grouped tracks for inference, shell commands,
-  files, skills, code mode, messages and waits. Overlapping operations stack within
+- **Parallel work.** Each agent has tracks for recorded reasoning, response usage,
+  commands, tool calls, code cells, delegation, messages and waits. Overlapping operations stack within
   a single track. Failed spans carry a red × and retain recorded error output.
 - **Communication.** Orange links connect dispatches and messages to their receiving
   agents. Show all links or just those connected to your selection.
-- **Conversation.** The Session Log is a scrolling, virtualized feed of messages,
+- **Conversation.** **Thread** shows only the current agent. Select another agent in the sidebar to switch conversations. The Session Log is a scrolling, virtualized feed of messages,
   calls and results. Hover to highlight a span; click to center it without losing
   surrounding work. Expand entries for complete prompts and highlighted code.
 - **Latency.** Select multiple spans, measure an interval, compare operation
@@ -32,7 +32,15 @@ account setup, or API key.
 Use [codex-session-viewer.vercel.app](https://codex-session-viewer.vercel.app) in
 Chrome or Edge. No installation is needed. Choose **Explore example** to try a
 synthetic trace, or **Open folder** to read your local Codex sessions. Files stay
-in your browser; Vercel serves the application assets.
+in your browser. You can also drop one or several .jsonl files anywhere or use
+**Open files**. Include the parent and its agents together. The viewer opens a
+single connected root or lists independent sessions. A renamed file is fine.
+
+Drag across tracks or Shift-click slices. **Spans** lists the operations in time
+order, **Messages** shows matching log entries and **Summary** aggregates those
+operations. Elapsed time includes gaps. Summed durations may overlap. Select a
+code cell for individual actions recorded within it. The overview shows concurrent
+agent turns, your selection and the active path. Drag to zoom or double-click to reset.
 
 ## Run locally
 
@@ -68,8 +76,21 @@ reconnect when permission remains granted; the browser may require another click
 after a restart. Folder imports cache only the current selection because browsers
 do not expose their directory identity.
 
-Use the **Session info** button beside the agent count to copy a session ID and
-inspect parser diagnostics. Include that ID when reporting a timing or content
+For native disk access, run the following after setup.
+
+```sh
+npm run build
+npm run local -- ~/.codex
+```
+
+Open the printed file URL in Chrome. Keep that launch file private. It authorizes
+the tab to access a read-only session catalog on a random loopback port. Ctrl+C
+stops the server. Remove any remaining launch file after shutdown. Links require
+the same running server and an authorized browser tab. **Local server** returns
+to the catalog after importing files. [Experimental local graders](docs/graders.md)
+use a separate SQLite database and an optional local prompt adapter.
+
+Use **Session info** in the sidebar to copy a session ID and inspect parser warnings. Include that ID when reporting a timing or content
 problem; see the [regression workflow](docs/contributing.md#session-bug-reports-and-regressions).
 
 Select a thread to replace the session list with its agent tree and turn controls.
@@ -108,6 +129,8 @@ npx playwright install chrome
 npm run test:e2e              # isolated external Google Chrome
 cargo bench --locked -p session-parser --bench loading
 npm run bench:browser
+npm run bench:host
+node scripts/test-graders.mjs
 ```
 
 Oxlint includes type-aware TypeScript and React hook rules. oxfmt, Knip,
@@ -125,9 +148,10 @@ Real-data benchmarks are opt-in and report aggregate timings/counts:
 npm run bench:corpus -- ~/.codex/sessions ~/.codex/archived_sessions
 npm run bench:corpus -- ~/.codex/sessions ~/.codex/archived_sessions --trace
 npm run bench:browser -- --directory ~/.codex
+npm run bench:host -- --directory ~/.codex
 ```
 
-See [loading measurements](docs/implementation-notes-loading.md) for methodology,
+See [current measurements](docs/implementation-notes.md) and [earlier measurements](docs/implementation-notes-loading.md) for methodology,
 cache scope and completed measurements. Reports, browser profiles, screenshots and
 generated WASM stay ignored. Fixtures are synthetic.
 
@@ -139,8 +163,9 @@ caching, loading coordination and presentation. The [architecture](docs/architec
 includes the repository map and engine contracts; [session formats](docs/session-format.md)
 describe thread metadata, the title index, JSONL events and archive compatibility.
 
-The viewer reconstructs the timing available in the rollouts; they are not a
-complete request-level profiler. Some older payloads are encrypted, and compressed,
+**Unattributed** marks uncovered turn time. **Response usage** marks accounting
+events. Neither measures inference requests. Turn latency and first-token time
+are shown only when recorded. Critical paths reconstruct possible blocking chains. Some older payloads are encrypted, and compressed,
 reverted or segmented `history_base` layouts need additional version-resolution
 support. Full details retain the recorded contents; giant payloads use separate
 content pages. Cached/exported metadata may contain prompt-derived titles and

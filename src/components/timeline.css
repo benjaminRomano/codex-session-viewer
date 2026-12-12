@@ -32,7 +32,11 @@
   border-bottom: 1px solid #ccc;
   box-sizing: content-box;
 }
+.timeline-ruler {
+  height: 27px;
+}
 .timeline-overview {
+  height: 37px;
   cursor: crosshair;
   touch-action: none;
 }

@@ -16,7 +16,9 @@
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "local": "cargo run --locked --release -p viewer-host --",
     "test:e2e": "npm run build:wasm && bash scripts/rust-command.sh build --locked -p session-parser --bin session-parser && playwright test",
+    "bench:host": "cargo build --release --locked -p viewer-host && node scripts/bench-host.mjs",
     "bench:browser": "node scripts/bench-browser.mjs",
     "bench:corpus": "bash scripts/rust-command.sh run --release -p session-parser --bin benchmark --",
     "check": "npm run check:ts && npm run check:rust",
@@ -51,8 +53,8 @@
     "oxlint": "1.82.0",
     "oxlint-tsgolint": "7.0.2001",
     "typescript": "7.0.2",
-    "vite": "8.2.2",
-    "vitest": "5.0.0"
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
   },
   "packageManager": "npm@12.0.2"
 }

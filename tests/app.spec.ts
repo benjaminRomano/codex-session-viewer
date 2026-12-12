@@ -17,7 +17,7 @@ test.beforeAll(async () => {
   ].entries()) {
     await copyFile(
       path.resolve(`public/demo/${name}.jsonl`),
-      path.join(directory, index === 1 ? 'archived_sessions' : 'sessions', `${name}.jsonl`),
+      path.join(directory, index === 1 ? 'archived_sessions' : 'sessions', `rollout-${name}.jsonl`),
     );
   }
   await writeFile(
@@ -51,7 +51,7 @@ test.beforeAll(async () => {
     },
   ];
   await writeFile(
-    path.join(directory, 'archived_sessions', 'archive-root.jsonl'),
+    path.join(directory, 'archived_sessions', 'rollout-archive-root.jsonl'),
     archived.map((record) => JSON.stringify(record)).join('\n'),
   );
   await writeFile(path.join(directory, 'auth.json'), 'THIS MUST NOT BE READ');
@@ -73,7 +73,7 @@ test('imports active and archived files, uses index titles, focuses turns, and e
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Open your Codex sessions' })).toBeVisible();
-  await page.locator('input[type=file]').setInputFiles(directory);
+  await page.locator('input[webkitdirectory]').setInputFiles(directory);
   await expect(page.locator('.session-row')).toHaveCount(2, { timeout: 30000 });
   await page.getByRole('button', { name: /^Fixture root / }).click();
   await expect(page.locator('.scope-toolbar')).toContainText('4 agents', { timeout: 30000 });
@@ -108,7 +108,7 @@ test('refreshes the current upload selection and always loads the complete graph
 }) => {
   test.setTimeout(90000);
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles(directory);
+  await page.locator('input[webkitdirectory]').setInputFiles(directory);
   await expect(page.locator('.session-row')).toHaveCount(2, { timeout: 30000 });
   await page.getByRole('button', { name: /^Fixture root / }).click();
   await expect(page.locator('.scope-toolbar')).toContainText('4 agents', { timeout: 30000 });
@@ -201,11 +201,11 @@ test('turn selection replaces the trace excerpt with the complete prompt in the 
   try {
     await mkdir(path.join(folder, 'sessions'));
     await writeFile(
-      path.join(folder, 'sessions', 'prompt.jsonl'),
+      path.join(folder, 'sessions', 'rollout-prompt.jsonl'),
       records.map((record) => JSON.stringify(record)).join('\n'),
     );
     await page.goto('/');
-    await page.locator('input[type=file]').setInputFiles(folder);
+    await page.locator('input[webkitdirectory]').setInputFiles(folder);
     await expect(page.locator('.session-row')).toHaveCount(1, { timeout: 30000 });
     await page.locator('.session-row').click();
     await page.getByRole('button', { name: 'Turn', exact: true }).click();
@@ -260,11 +260,11 @@ test('large structured output stays valid on each displayed detail page', async 
   try {
     await mkdir(path.join(folder, 'sessions'));
     await writeFile(
-      path.join(folder, 'sessions', 'structured.jsonl'),
+      path.join(folder, 'sessions', 'rollout-structured.jsonl'),
       records.map((record) => JSON.stringify(record)).join('\n'),
     );
     await page.goto('/');
-    await page.locator('input[type=file]').setInputFiles(folder);
+    await page.locator('input[webkitdirectory]').setInputFiles(folder);
     await expect(page.locator('.session-row')).toHaveCount(1, { timeout: 30000 });
     await page.locator('.session-row').click();
     await page
@@ -338,7 +338,7 @@ test('session info reports identities and diagnostics; C toggles only outside di
     });
   });
   await page.goto('/');
-  await page.locator('input[type=file]').setInputFiles(directory);
+  await page.locator('input[webkitdirectory]').setInputFiles(directory);
   await page.getByRole('button', { name: /^Fixture root / }).click();
   await expect(page.locator('.scope-toolbar')).toContainText('4 agents', { timeout: 30000 });
   await expect(page.locator('.sidebar-footer')).toHaveCount(0);
@@ -350,7 +350,7 @@ test('session info reports identities and diagnostics; C toggles only outside di
   const dialog = page.getByRole('dialog', { name: 'Session info' });
   await expect(dialog.getByLabel('Session ID', { exact: true })).toHaveValue(rootId);
   await expect(dialog).toContainText(PARSER_VERSION);
-  await expect(dialog).toContainText('sessions/demo-root.jsonl');
+  await expect(dialog).toContainText('sessions/rollout-demo-root.jsonl');
   await dialog.getByRole('button', { name: 'Copy session ID' }).click();
   await expect(dialog.getByRole('status')).toHaveText('Session ID copied');
   expect(

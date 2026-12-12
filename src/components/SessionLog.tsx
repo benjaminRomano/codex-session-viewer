@@ -86,11 +86,17 @@ function LogCard({
   const isTool = entry.role === 'tool';
   const label = isTool
     ? span.name
-    : entry.role === 'user'
-      ? 'You'
-      : name === 'Main agent' || name === 'root'
-        ? 'Codex'
-        : name;
+    : span.track === 'inference'
+      ? 'Reasoning'
+      : span.track === 'commentary'
+        ? 'Commentary'
+        : span.track === 'final'
+          ? 'Final answer'
+          : entry.role === 'user'
+            ? 'You'
+            : name === 'Main agent' || name === 'root'
+              ? 'Codex'
+              : name;
   const Icon = ROLE_ICONS[entry.role];
   const preview = message
     ?.slice(0, PREVIEW_LENGTH)

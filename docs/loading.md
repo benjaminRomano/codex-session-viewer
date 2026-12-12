@@ -4,6 +4,14 @@ The page opens a browser directory picker for `~/.codex`. On macOS, **Command–
 
 The application only requests the `sessions` and `archived_sessions` subdirectories and `session_index.jsonl`. It does not enumerate authentication, settings, database, or other files at the directory root. Uploaded directories are filtered to those same rollout scopes. Full session contents stay in browser memory; metadata for saved directory handles, including prompt-derived titles and agent descriptions, stays in this origin's localStorage. Upload metadata remains in memory for the current selection. No session content is sent to a server. The saved File System Access handle is kept in IndexedDB; browser permission remains authoritative and can require another user gesture after a restart. Directory upload handles cannot be restored. Browser storage is scoped to the whole origin, not a URL path; applications sharing an origin can access the same saved cache/handles. The Vercel production site uses a dedicated origin; its permissions/cache are independent of localhost or deployment preview URLs.
 
+Explicitly picked or dropped JSONL files can have arbitrary names. Each selection gets disposable file references. Directory scans continue to require rollout names. Imported files are never forwarded to the local host.
+
+## Native mode
+
+The native catalog reads only the two rollout trees and title index. It skips symlinks during enumeration and caches metadata by path, size and modification time. A refresh increments the catalog revision. Browser requests use numeric keys in that revision. Clients cannot supply disk paths. Stale requests fail. Use Refresh after edits. This assumes a trusted local filesystem and does not protect against malicious concurrent local filesystem replacement.
+
+A random port binds to 127.0.0.1. The private launch file carries a random capability in a URL fragment. The app removes the fragment and keeps it in sessionStorage. The host checks Host, Origin and the key for API access. Static deployments never probe loopback. [Grader storage and protocol](graders.md) are local-only.
+
 ## Metadata index
 
 The observed `session_index.jsonl` has `id`, `thread_name`, and `updated_at` string fields. It supplies titles, but does not supply turn counts, model, child references, or rollout paths. Later title rows win. Those remaining fields come from the Rust metadata scanner.
@@ -18,7 +26,7 @@ For standard `rollout-…-UUID.jsonl` names, the metadata ID must match the file
 
 ## Rust workers and large files
 
-`ParserPool` bounds active work to at most four module workers by default. In pools with at least three workers, one is reserved for selected sessions and details; this prevents several giant archive scans from blocking interactive requests. Interactive jobs also take priority in other available slots. A `File` reference is structured-cloned to a worker; the main thread never materializes the full JSONL text. Each worker initializes the bundled WASM module once and feeds decoded `File.stream()` chunks to `MetadataScanner` or `SessionParser`. UTF-8 sequences and JSONL records may cross chunk boundaries. The scanner keeps incomplete lines and parser state. The parser's bounded retained output and oversized-line warnings are described in the parser documentation.
+`ParserPool` bounds active work to at most four module workers by default. In pools with at least three workers, one is reserved for selected sessions and details; this prevents several giant archive scans from blocking interactive requests. Interactive jobs also take priority in other available slots. A `File` reference is structured-cloned to a worker; the main thread never materializes the full JSONL text. Each worker initializes the bundled WASM module once and feeds `File.stream()` bytes to `MetadataScanner` or `SessionParser`. UTF-8 sequences and JSONL records may cross chunk boundaries. The scanner keeps incomplete lines and parser state. The parser's bounded retained output and oversized-line warnings are described in the parser documentation.
 
 This is necessary for the audited local corpus: 702 rollout files, approximately 21.66 GB in total, with the largest file approximately 4.80 GB. A whole-file `File.text()` operation cannot represent this corpus safely. Those figures describe the local inventory on 2026-09-07; no personal session contents are committed to the repository.
 
@@ -26,11 +34,13 @@ Workers report byte progress every 4 MiB and yield to cancellation messages. Que
 
 ## Session graph
 
-The UI always chooses eager loading. The lower-level `loadGraph(rootId, {mode: 'lazy'})` loads only the selected root and reports discovered children. `loadChildren(sessionId)` expands a branch. Eager mode recursively loads all descendants with bounded concurrency and a progress snapshot whenever agents start or finish. The graph includes its root, loaded session map, missing IDs, per-agent errors, number currently loading, discovered count, and completion state.
+Library selections use eager loading. Direct links load a single session. The lower-level `loadGraph(rootId, {mode: 'lazy'})` loads only the selected root and reports discovered children. `loadChildren(sessionId)` expands a branch. Eager mode recursively loads all descendants with bounded concurrency and a progress snapshot whenever agents start or finish. The graph includes its root, loaded session map, missing IDs, per-agent errors, number currently loading, discovered count, and completion state.
 
 Child discovery combines persisted `childIds`, spawn operations, and index entries whose `parentId` matches the current session. This recovers children when a parent log lacks the spawn output. Communication targets alone are not assumed to be descendants. Visited and queued sets prevent repeated parsing of shared descendants and stop cycles. A new root selection aborts the prior graph, and stale completions cannot mutate the new selection. Missing or unreadable children remain explicit in graph results. The same session store supports progressively adding agents while a timeline is already visible.
 
 Loaded child descriptions come from the child's own prompt or metadata. If absent or untitled, a matching parent spawn operation can supply its actual dispatch description. UUID and canonical agent paths identify the child; short names are accepted only within a known parent when unambiguous. Existing child descriptions are preserved, and ordinary inter-agent messages are not substituted for dispatch descriptions.
+
+The browser retains a per-selection LRU of normalized traces with an estimated 32 MiB admission budget. Active graphs, worker memory and line indexes are separate. Both modes retain offsets for up to one million physical lines per opened file. Exact line references enable seeking directly to the required records. A missing offset or call-ID-only request falls back to streaming. These bounds are engineering controls, not absolute latency or process-memory guarantees.
 
 ## Full selected details
 

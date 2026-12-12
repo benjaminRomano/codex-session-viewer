@@ -3,6 +3,7 @@ import wasmUrl from '../wasm/session_parser_bg.wasm?url';
 import { createWasmInitializer } from '../lib/wasm-runtime';
 import type { DetailSelector } from '../lib/parser-pool';
 
+import { RecordIndex } from '../lib/record-index';
 interface Request {
   id: number;
   operation: 'metadata' | 'session' | 'details' | 'cancel';
@@ -11,6 +12,7 @@ interface Request {
 }
 interface StreamingParser {
   push(chunk: string): void;
+  push_bytes?(chunk: Uint8Array): void;
   finish(): string;
   free(): void;
   is_done?(): boolean;
@@ -42,6 +44,7 @@ async function parse({ id, operation, file, selector }: Request): Promise<void> 
     } else
       parser = operation === 'metadata' ? new wasm.MetadataScanner() : new wasm.SessionParser();
     reader = file.stream().getReader();
+    const index = operation === 'session' ? new RecordIndex() : undefined;
     const decoder = new TextDecoder();
     let bytes = 0;
     let reported = 0;
@@ -60,7 +63,9 @@ async function parse({ id, operation, file, selector }: Request): Promise<void> 
       }
       const { value, done } = next;
       if (done) break;
-      parser.push(decoder.decode(value, { stream: true }));
+      index?.append(value, bytes);
+      if (parser.push_bytes) parser.push_bytes(value);
+      else parser.push(decoder.decode(value, { stream: true }));
       bytes += value.byteLength;
       if (operation === 'details' && parser.is_done?.()) {
         finishedEarly = true;
@@ -70,14 +75,17 @@ async function parse({ id, operation, file, selector }: Request): Promise<void> 
         context.postMessage({ id, bytes });
         reported = bytes;
         // Give cancel messages a turn even when Blob streams are immediately ready.
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        const scheduler = (globalThis as { scheduler?: { yield(): Promise<void> } }).scheduler;
+        if (scheduler) await scheduler.yield();
+        else await new Promise((resolve) => setTimeout(resolve, 0));
       }
     }
     if (!finishedEarly) parser.push(decoder.decode());
     if (cancelled.has(id)) throw new DOMException('Cancelled', 'AbortError');
     const result: unknown = JSON.parse(parser.finish());
     context.postMessage({ id, bytes });
-    context.postMessage({ id, result });
+    const offsets = index?.finish(bytes);
+    context.postMessage({ id, result, offsets });
   } catch (error) {
     context.postMessage({
       id,

@@ -46,7 +46,7 @@ fn output(second: u32, id: &str, out: Value) -> String {
 }
 
 #[test]
-fn pairs_parallel_calls_by_id_and_exposes_inferred_gaps() {
+fn pairs_parallel_calls_by_id_without_fabricating_requests() {
     let input = meta()
         + &start()
         + &call(2, "a", "exec_command", json!({"cmd":"cargo test"}))
@@ -68,7 +68,7 @@ fn pairs_parallel_calls_by_id_and_exposes_inferred_gaps() {
     );
     assert!(spans
         .iter()
-        .filter(|s| s["track"] == "inference")
+        .filter(|s| s["track"] == "gap")
         .all(|s| s["inferred"] == true));
     assert_eq!(parsed["metadata"]["turnCount"], 1);
 }
@@ -676,4 +676,178 @@ fn compaction_uses_recorded_elapsed_time_and_keeps_the_commit_marker_instant() {
         .find(|span| span["name"] == "Context compacted")
         .unwrap();
     assert_eq!(marker["startTime"], marker["endTime"]);
+}
+
+#[test]
+fn response_accounting_never_becomes_a_request_interval() {
+    let input = meta()
+        + &start()
+        + &record(
+            2,
+            "event_msg",
+            json!({"type":"token_count","info":{"last_token_usage":{"input_tokens":41}}}),
+        )
+        + &record(
+            4,
+            "token_usage_record",
+            json!({"thread_id":"root","turn_id":"turn-1","response_id":"resp","usage":{"input_tokens":43,"output_tokens":22,"reasoning_output_tokens":12,"cached_input_tokens":2}}),
+        )
+        + &record(
+            5,
+            "compacted",
+            json!({"compaction_response_id":"resp","replacement_history":[{"type":"function_call","name":"ignored"}]}),
+        )
+        + &record(
+            6,
+            "event_msg",
+            json!({"type":"task_complete","turn_id":"turn-1","duration_ms":4931,"time_to_first_token_ms":241}),
+        );
+    let parsed: session_parser::ParsedSession =
+        serde_json::from_str(&parse_session(&input)).unwrap();
+    assert_eq!(parsed.turns[0].first_token_ms, Some(241));
+    assert_eq!(parsed.turns[0].duration_ms, Some(4931));
+    let points: Vec<_> = parsed.spans.iter().filter(|s| s.usage.is_some()).collect();
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].name, "Compaction usage");
+    assert_eq!(points[0].start_time, points[0].end_time);
+    assert_eq!(points[0].usage.as_ref().unwrap().reasoning, Some(12));
+    assert!(parsed
+        .spans
+        .iter()
+        .all(|s| s.track != "inference" && s.name != "ignored"));
+    assert!(parsed
+        .spans
+        .iter()
+        .any(|s| s.track == "gap" && s.source_line.is_none()));
+}
+
+#[test]
+fn each_output_phase_has_a_track_and_shared_ids_do_not_duplicate_messages() {
+    let raw = record(
+        2,
+        "response_item",
+        json!({"id":"same","type":"message","role":"assistant","phase":"commentary","content":[{"text":"Checking…"}]}),
+    );
+    let rich = record(
+        3,
+        "event_msg",
+        json!({"type":"item_completed","item":{"type":"AgentMessage","id":"same","phase":"commentary","content":[{"text":"Checking…"}]}}),
+    );
+    for pair in [raw.clone() + &rich, rich + &raw] {
+        let input = meta()
+            + &start()
+            + &record(
+                1,
+                "event_msg",
+                json!({"type":"user_message","message":"Review 🧭"}),
+            )
+            + &pair
+            + &record(
+                4,
+                "event_msg",
+                json!({"type":"agent_message","message":"Ready","phase":"final_answer"}),
+            )
+            + &end();
+        let mut p = Engine::new(false);
+        for byte in input.as_bytes().chunks(1) {
+            p.push_bytes(byte)
+        }
+        let trace = p.finish();
+        for track in ["messages", "commentary", "final"] {
+            assert_eq!(trace.spans.iter().filter(|s| s.track == track).count(), 1);
+        }
+        assert_eq!(trace.turns[0].prompt, "Review 🧭");
+        assert_eq!(trace.log_entries.len(), 3);
+    }
+}
+
+#[test]
+fn measured_tool_failure_survives_both_result_encodings() {
+    let input = meta()
+        + &start()
+        + &call(2, "task", "exec_command", json!({"cmd":"example"}))
+        + &record(
+            5,
+            "event_msg",
+            json!({"type":"item_completed","started_at_ms":1788739202500i64,"completed_at_ms":1788739203900i64,"item":{"type":"CommandExecution","id":"task","exit_code":2,"stderr":"fixture","duration":{"secs":1,"nanos":250000000}}}),
+        )
+        + &output(7, "task", json!({"ok":true}))
+        + &record(
+            8,
+            "event_msg",
+            json!({"type":"item_completed","item":{"type":"FunctionCallOutput","id":"task","output":"later"}}),
+        )
+        + &end();
+    let mut p = Engine::new(false);
+    p.push(&input);
+    let span = p
+        .finish()
+        .spans
+        .iter()
+        .find(|s| s.call_id.as_deref() == Some("task"))
+        .unwrap();
+    assert_eq!(span.end_time - span.start_time, 1400.);
+    assert_eq!(span.status, "error");
+    assert_eq!(span.output.as_deref(), Some("fixture"));
+    assert_eq!(span.elapsed_ms, Some(1250.));
+    assert_eq!(span.timing_line, Some(4));
+}
+
+#[test]
+fn buffered_turn_and_partial_tail_use_separate_clocks() {
+    let input = meta()
+        + &record(
+            5,
+            "event_msg",
+            json!({"type":"task_started","turn_id":"t","started_at":1788739201}),
+        )
+        + &record(
+            7,
+            "event_msg",
+            json!({"type":"task_complete","turn_id":"t","completed_at":1788739203,"error":{"message":"fixture"}}),
+        )
+        + &record(8, "event_msg", json!({"type":"task_started","turn_id":"u"}))
+        + "{\"type\":";
+    let mut p = Engine::new(false);
+    p.push_bytes(input.as_bytes());
+    let parsed = p.finish();
+    assert_eq!(parsed.turns[0].status, "error");
+    assert_eq!(parsed.turns[0].end_time - parsed.turns[0].start_time, 2000.);
+    assert_eq!(parsed.turns[1].status, "running");
+    assert_eq!(parsed.metadata.malformed_lines, 1);
+}
+
+#[test]
+fn code_cells_keep_recorded_actions_but_leave_ambiguous_parentage_open() {
+    let action = |n: u32, id: &str| {
+        record(
+            n,
+            "event_msg",
+            json!({"type":"item_completed","turn_id":"turn-1","started_at_ms":1788739200000_i64 + 1000*i64::from(n)-500,"completed_at_ms":1788739200000_i64 + 1000*i64::from(n),"item":{"id":id,"type":"CommandExecution","command":"cargo test","status":"completed","exitCode":0}}),
+        )
+    };
+    let input = meta()
+        + &start()
+        + &call(
+            2,
+            "one",
+            "functions.exec",
+            json!({"code":"if(false) tools.never_called()"}),
+        )
+        + &action(3, "exec-11111111-1111-4111-8111-111111111111")
+        + &action(4, "unrelated")
+        + &call(5, "two", "functions.exec", json!({"code":"parallel()"}))
+        + &action(6, "exec-22222222-2222-4222-8222-222222222222")
+        + &output(7, "two", json!("done"))
+        + &output(8, "one", json!("done"))
+        + &action(9, "exec-33333333-3333-4333-8333-333333333333")
+        + &end();
+    let session: Value = serde_json::from_str(&parse_session(&input)).unwrap();
+    let spans = session["spans"].as_array().unwrap();
+    let commands: Vec<_> = spans.iter().filter(|s| s["track"] == "shell").collect();
+    assert_eq!(commands.len(), 4);
+    let wrapper = spans.iter().find(|s| s["callId"] == "one").unwrap();
+    assert_eq!(commands[0]["cellWindow"], wrapper["id"]);
+    assert!(commands[1..].iter().all(|s| s["cellWindow"].is_null()));
+    assert!(!spans.iter().any(|s| s["name"] == "never_called"));
 }

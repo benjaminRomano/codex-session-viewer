@@ -544,6 +544,8 @@ test('six-agent release workload links the recorded children, nested actions and
   await page.keyboard.press('c');
   await expect(page.locator('.analysis-note')).toContainText('3m 20s');
   await expect(page.locator('.analysis-note')).toContainText('3630 segments');
+  await expect(page.locator('.analysis-note')).toContainText('2m 10.5s observed');
+  await expect(page.locator('.analysis-note')).toContainText('1m 9.5s unattributed');
   expect(await page.locator('.critical-content tbody tr').count()).toBeLessThan(60);
   await page
     .locator('.critical-content .table-scroll')

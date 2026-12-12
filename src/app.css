@@ -1320,7 +1320,7 @@ tbody tr.selected {
 .details-content th:last-child,
 .details-content td:last-child {
   text-align: right;
-  width: 96px;
+  width: 112px;
 }
 .details-content td:last-child {
   font-weight: 500;
@@ -1339,7 +1339,7 @@ tbody tr.selected {
   width: 24%;
 }
 .details-content .stats-table {
-  min-width: 660px;
+  min-width: 850px;
 }
 .stats-table th:nth-child(1) {
   width: 26%;
@@ -1351,7 +1351,7 @@ tbody tr.selected {
   width: 82px;
 }
 .stats-table th:nth-child(5) {
-  width: 96px;
+  width: 112px;
 }
 .stats-table th:nth-child(n + 3),
 .stats-table td:nth-child(n + 3) {
@@ -1370,7 +1370,7 @@ tbody tr.selected {
 }
 .total-metric {
   display: grid;
-  grid-template-columns: 1fr 70px;
+  grid-template-columns: 1fr minmax(70px, auto);
   align-items: center;
   gap: 8px;
 }

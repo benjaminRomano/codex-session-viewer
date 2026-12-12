@@ -22,6 +22,7 @@ import { formatDuration as duration, useEngineAnalysis } from '../lib/engine';
 import { TRACK_LABELS, type ParsedSession, type TimeRange, type Span, type Turn } from '../types';
 
 interface Props {
+  initialSelection?: string[];
   thread: boolean;
   showThread: (value: boolean) => void;
   sessions: ParsedSession[];
@@ -105,6 +106,7 @@ function cohort(sessions: ParsedSession[], id: string) {
   return sessions.filter((s) => included.has(s.metadata.id));
 }
 export function Workspace({
+  initialSelection,
   thread,
   showThread,
   sessions,
@@ -153,14 +155,18 @@ export function Workspace({
     [visible],
   );
   const turnSlice = turn && focus.spans.find((s) => s.track === 'turns' && s.turnId === turn.id);
-  const [ids, select] = useState<string[]>(turnSlice ? [turnSlice.id] : []);
+  const [ids, select] = useState<string[]>(
+    () => initialSelection?.filter((id) => lookup.has(id)) ?? (turnSlice ? [turnSlice.id] : []),
+  );
   const [tab, open] = useState<Tab>('Selection');
   const [height, resize] = useState(() => constrain(280)),
-    [collapsed, collapse] = useState(!turnSlice);
+    [collapsed, collapse] = useState(!ids.length);
   const [critical, overlay] = useState(false);
   const [measure, measureRange] = useState<TimeRange | null>(null);
   const [highlight, hover] = useState<string>();
-  const [request, jump] = useState<{ spanId: string; interval?: TimeRange }>();
+  const [request, jump] = useState<{ spanId: string; interval?: TimeRange } | undefined>(() =>
+    initialSelection && ids.length ? { spanId: ids[0] } : undefined,
+  );
   const [inspected, detail] = useState('');
   const [segment, chooseSegment] = useState(-1);
   const selected = useMemo(

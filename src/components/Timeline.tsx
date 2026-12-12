@@ -184,7 +184,7 @@ export function Timeline(p: Props) {
   );
   const lastFocus = useRef<Props['focusRequest']>(undefined);
   useLayoutEffect(() => {
-    if (!height || p.hidden) return;
+    if (!height || width <= left || p.hidden) return;
     if (p.focusRequest && lastFocus.current !== p.focusRequest) {
       const id = p.focusRequest.spanId;
       if (folded.size) {
@@ -201,7 +201,7 @@ export function Timeline(p: Props) {
       center(id, p.focusRequest.interval);
     }
     lastFocus.current = p.focusRequest;
-  }, [center, folded, p.focusRequest, sessions, height, p.hidden, ids]);
+  }, [center, folded, p.focusRequest, sessions, height, width, p.hidden, ids]);
   function choose(id: string, add: boolean) {
     p.onSelectionChange(
       add ? (ids.has(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]) : [id],

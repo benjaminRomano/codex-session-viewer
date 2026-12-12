@@ -2,6 +2,10 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## Offline grader evidence
+
+The literal and failure-count rules share a Rust predicate for scoring and inspection. Reopening evidence parses the requested snapshot again and returns at most 100 matching span IDs. This costs a read on demand and avoids enlarging every cached grade. A pending command and a process still running at return cannot earn a successful outcome. External Chrome confirmed that the cached failed command on an archived agent opens with its recorded stderr. The first capture ran before the canvas had painted. The test now waits for actual canvas pixels. Live Decisions scoring remains unverified. The local rules and Apple adapter operate independently of API billing.
+
 ## Navigating from totals to evidence
 
 The path table previously centered the underlying span even when only a small part contributed. In the committed three-agent fixture one four-second code cell contributes two distinct sections. The breakdown now opens its longest section (500 ms). F frames that interval in 625 ms, M measures 500 ms, and the inspector retains the original four-second duration. Next and previous traverse Rust's chronological segments. Following a cell or communication link leaves segment inspection so the path duration cannot be applied to a different operation. A Statistics row selects occurrences with the same Rust track and name in scope. Bracket navigation also reveals collapsed destination agents.

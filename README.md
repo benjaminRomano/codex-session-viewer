@@ -93,7 +93,7 @@ the tab to access a read-only session catalog on a random loopback port. Ctrl+C
 stops the server. Remove any remaining launch file after shutdown. Links require
 the same running server and an authorized browser tab. **Local server** returns
 to the catalog after importing files. [Experimental local graders](docs/graders.md)
-save prompts, explanations and scores in a separate SQLite database. Run
+save prompts, explanations and scores in a separate SQLite database. Local rules can count tool errors or literal matches and select the matching calls directly on the timeline. Run
 `npm run local:apple -- ~/.codex` after building for opt-in Apple Intelligence grading
 on supported Macs. Use `npm run demo:graders` to try it with synthetic sessions.
 

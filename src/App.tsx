@@ -173,6 +173,11 @@ export default function App() {
   const [sessions, setSessions] = useState<ParsedSession[]>([]);
   const [rootId, setRootId] = useState('');
   const [focusId, setFocusId] = useState('');
+  const [evidence, setEvidence] = useState<{
+    session: string;
+    spans: string[];
+    generation: number;
+  }>();
   const [turnId, setTurnId] = useState('');
   const [modal, setModal] = useState(false);
   const [saved, setSaved] = useState<FileSystemDirectoryHandle>();
@@ -371,8 +376,16 @@ export default function App() {
     sessions.find((s) => s.metadata.id === focusId) ??
     sessions.find((s) => s.metadata.id === rootId);
   const root = sessions.find((s) => s.metadata.id === rootId);
+  const graded =
+    native &&
+    evidence?.generation === generation.current &&
+    evidence.session === focused?.metadata.id &&
+    !turnId
+      ? evidence
+      : undefined;
   const turn = focused?.turns.find((t) => t.id === turnId);
   function focusSession(id: string) {
+    setEvidence(undefined);
     setFocusId(id);
     setTurnId('');
   }
@@ -407,7 +420,7 @@ export default function App() {
       );
     }
   }
-  async function selectSession(id: string, fromFiles = false) {
+  async function selectSession(id: string, fromFiles = false, matches?: string[]) {
     if (demo && !fromFiles) {
       const ids = new Set([id]);
       for (let previous = 0; previous !== ids.size;) {
@@ -435,6 +448,10 @@ export default function App() {
     setError('');
     setRootId(id);
     focusSession(id);
+    if (matches?.length) {
+      showThread(false);
+      setEvidence({ session: id, spans: matches, generation: current });
+    }
     setSessions([]);
     setGraph(undefined);
     try {
@@ -640,7 +657,11 @@ export default function App() {
         </div>
         <div className="header-actions">
           {native && local && !demo && (
-            <Graders host={local} sessions={entries} onOpen={(id) => void selectSession(id)} />
+            <Graders
+              host={local}
+              sessions={entries}
+              onOpen={(id, matches) => void selectSession(id, false, matches)}
+            />
           )}
           {demo && <span className="demo-label">Example trace</span>}
           {!!focused && !demo && (
@@ -703,7 +724,10 @@ export default function App() {
             onSelect={(id) => void selectSession(id)}
             onBack={backToSessions}
             onFocus={focusSession}
-            onTurn={(t) => setTurnId(t?.id ?? '')}
+            onTurn={(t) => {
+              setEvidence(undefined);
+              setTurnId(t?.id ?? '');
+            }}
             busy={busy}
             scanning={!!scanning}
             demo={demo}
@@ -754,7 +778,8 @@ export default function App() {
           )}
           {focused ? (
             <Workspace
-              key={focused.metadata.id + ':' + turnId}
+              key={focused.metadata.id + ':' + turnId + ':' + (graded?.generation ?? '')}
+              initialSelection={graded?.spans}
               sessions={sessions}
               thread={thread}
               showThread={showThread}

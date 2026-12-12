@@ -7,7 +7,9 @@ use wasm_bindgen::prelude::*;
 
 pub mod analysis;
 pub mod details;
+mod graph;
 pub mod log;
+mod trace;
 
 // JsError constructs a JavaScript Error and is unavailable on native targets.
 // Keep browser exceptions while making the native API return ordinary errors.
@@ -39,6 +41,10 @@ pub struct SessionMetadata {
     pub title: String,
     pub model: String,
     pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_mode: Option<String>,
     pub start_time: f64,
     pub end_time: f64,
     pub turn_count: usize,
@@ -66,6 +72,12 @@ pub struct SessionMetadata {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_token_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_line: Option<usize>,
     pub id: String,
     pub index: usize,
     pub title: String,
@@ -82,6 +94,15 @@ pub struct Turn {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Span {
+    /// A unique overlapping code wrapper. Not an authenticated parent ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell_window: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<trace::Usage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing_line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<f64>,
     pub id: String,
     pub session_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,10 +236,12 @@ fn record_output(v: &Value) -> Option<String> {
         "results",
         "stdout",
         "formatted_output",
+        "content_items",
+        "text",
     ]
     .iter()
     .find_map(|key| v.get(key).and_then(material));
-    for key in ["stderr", "error", "error_message"] {
+    for key in ["stderr", "error", "error_message", "failure"] {
         if let Some(extra) = v.get(key).and_then(material) {
             if output.as_ref().is_some_and(|text| text.contains(&extra)) {
                 continue;
@@ -385,7 +408,7 @@ fn timestamp(v: &Value) -> f64 {
 fn event_time(v: &Value, field: &str, fallback: f64) -> f64 {
     v.get(field)
         .and_then(Value::as_f64)
-        .filter(|x| *x > 0.0)
+        .filter(|x| *x > 0.0 && *x <= 8.64e15)
         .unwrap_or(fallback)
 }
 fn output_failed(v: &Value) -> bool {
@@ -410,6 +433,13 @@ fn output_failed(v: &Value) -> bool {
                 .and_then(|token| token.parse::<i64>().ok())
                 .is_some_and(|code| code != 0)
         })
+}
+fn assistant_label(record: &Value) -> &'static str {
+    match s(record, "phase") {
+        "commentary" => "Commentary",
+        "final_answer" => "Final answer",
+        _ => "Assistant message",
+    }
 }
 fn normalized(name: &str) -> String {
     name.rsplit(['.', ':'])
@@ -508,11 +538,67 @@ fn targets(v: &Value) -> Vec<String> {
     result.into_iter().collect()
 }
 
+// Deserialize only routing fields during discovery. Unknown or escaped
+// discriminators fall back to the compatibility decoder.
+fn index_record(kind: &str, payload: &str, calls: &HashMap<String, String>) -> bool {
+    #[derive(Deserialize)]
+    struct Item<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+    }
+    #[derive(Deserialize)]
+    struct Header<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+        #[serde(borrow)]
+        item: Option<Item<'a>>,
+        name: Option<&'a str>,
+        call_id: Option<&'a str>,
+        role: Option<&'a str>,
+    }
+    if !matches!(kind, "event_msg" | "response_item") {
+        return matches!(
+            kind,
+            "session_meta" | "turn_context" | "inter_agent_communication"
+        );
+    }
+    let Ok(h) = serde_json::from_str::<Header<'_>>(payload) else {
+        return true;
+    };
+    if kind == "response_item" {
+        return match h.kind {
+            "function_call" | "custom_tool_call" => h.name.and_then(op_kind).is_some(),
+            "function_call_output" | "custom_tool_call_output" => {
+                h.call_id.is_some_and(|id| calls.contains_key(id))
+            }
+            "message" => h.role == Some("user"),
+            "agent_message" => true,
+            _ => false,
+        };
+    }
+    match h.kind {
+        "item_started" | "item_completed" => h.item.is_some_and(|i| {
+            matches!(
+                i.kind,
+                "UserMessage" | "SubAgentActivity" | "CollabAgentToolCall"
+            )
+        }),
+        "token_count"
+        | "raw_response_completed"
+        | "agent_message"
+        | "agent_reasoning"
+        | "agent_reasoning_raw_content" => false,
+        _ => true,
+    }
+}
+
 /// Stateful parser keeps at most one bounded line plus normalized trace state.
 pub struct Engine {
+    compactions: BTreeSet<String>,
     parsed: ParsedSession,
     metadata_only: bool,
     pending_line: String,
+    utf8_tail: Vec<u8>,
     dropping_line: bool,
     turns_by_id: HashMap<String, usize>,
     active_turn: Option<usize>,
@@ -558,8 +644,10 @@ impl Engine {
                 },
                 ..Default::default()
             },
+            compactions: BTreeSet::new(),
             metadata_only,
             pending_line: String::new(),
+            utf8_tail: Vec::new(),
             dropping_line: false,
             turns_by_id: HashMap::new(),
             active_turn: None,
@@ -595,6 +683,34 @@ impl Engine {
         }
     }
 
+    // Byte chunks avoid a UTF-16 round trip on every browser stream read.
+    pub fn push_bytes(&mut self, mut data: &[u8]) {
+        if !self.utf8_tail.is_empty() {
+            let mut prefix = std::mem::take(&mut self.utf8_tail);
+            while let Some((&byte, rest)) = data.split_first() {
+                if byte & 0xc0 != 0x80 || prefix.len() >= 4 {
+                    break;
+                }
+                prefix.push(byte);
+                data = rest;
+            }
+            if data.is_empty()
+                && std::str::from_utf8(&prefix).is_err_and(|e| e.error_len().is_none())
+            {
+                self.utf8_tail = prefix;
+                return;
+            }
+            self.push(&String::from_utf8_lossy(&prefix));
+        }
+        match std::str::from_utf8(data) {
+            Ok(text) => self.push(text),
+            Err(e) if e.error_len().is_none() => {
+                self.utf8_tail.extend_from_slice(&data[e.valid_up_to()..]);
+                self.push(&String::from_utf8_lossy(&data[..e.valid_up_to()]));
+            }
+            Err(_) => self.push(&String::from_utf8_lossy(data)),
+        }
+    }
     pub fn push(&mut self, chunk: &str) {
         if self.finished {
             return;
@@ -907,13 +1023,7 @@ impl Engine {
             self.parsed.metadata.end_time = self.parsed.metadata.end_time.max(time);
         }
         if self.metadata_only
-            && matches!(
-                envelope.kind,
-                "token_usage_record"
-                    | "world_state"
-                    | "compacted"
-                    | "inter_agent_communication_metadata"
-            )
+            && !index_record(envelope.kind, envelope.payload.get(), &self.call_kinds)
         {
             return;
         }
@@ -954,7 +1064,11 @@ impl Engine {
                     });
                 }
             }
+            "token_usage_record" if !self.metadata_only => self.usage(&v, time),
             "compacted" if !self.metadata_only => {
+                if let Some(id) = opt(&v, "compaction_response_id") {
+                    self.compactions.insert(id);
+                }
                 self.instant("context", "Context compacted", time, None);
             }
             _ => (),
@@ -1031,6 +1145,11 @@ impl Engine {
         if !s(v, "id").is_empty() {
             self.parsed.metadata.id = s(v, "id").into();
         }
+        self.parsed.metadata.cli_version = opt(v, "cli_version");
+        self.parsed.metadata.history_mode = opt(v, "history_mode");
+        if !v["history_base"].is_null() {
+            self.parsed.warnings.push("This file references earlier history. Only the selected physical segment is shown.".into());
+        }
         self.parsed.metadata.cwd = s(v, "cwd").into();
         let source = &v["source"]["subagent"]["thread_spawn"];
         self.parsed.metadata.parent_id =
@@ -1079,6 +1198,9 @@ impl Engine {
         };
         self.turns_by_id.insert(id.clone(), index);
         self.parsed.turns.push(Turn {
+            first_token_ms: None,
+            duration_ms: None,
+            terminal_line: None,
             id,
             index,
             title: format!("Turn {}", index + 1),
@@ -1345,7 +1467,9 @@ impl Engine {
                 let id = s(v, "call_id");
                 if let Some(&index) = self.calls.get(id) {
                     let span = &mut self.parsed.spans[index];
-                    span.end_time = time.max(span.start_time);
+                    if span.timing_line.is_none() {
+                        span.end_time = time.max(span.start_time);
+                    }
                     let decoded = output
                         .as_str()
                         .and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -1356,14 +1480,15 @@ impl Engine {
                         "complete"
                     }
                     .into();
-                    span.output = Some(detail(output));
-                    span.output_line = Some(self.line_number);
+                    if span.output.is_none()
+                        || span.timing_line.is_none()
+                        || output_failed(&decoded)
+                    {
+                        span.output = Some(detail(output));
+                        span.output_line = Some(self.line_number);
+                    }
                     let name = span.name.clone();
                     if let Some(kind) = op_kind(&name) {
-                        let decoded = output
-                            .as_str()
-                            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                            .unwrap_or_else(|| output.clone());
                         self.operation(Some(index), kind, targets(&decoded), time);
                     }
                 } else if let Some(kind) = self.call_kinds.get(id).cloned() {
@@ -1377,18 +1502,34 @@ impl Engine {
             "message" if s(v, "role") == "user" => {
                 let text = prompt_content(&v["content"]);
                 self.title(&text);
+                if !self.metadata_only && !text.trim().is_empty() && !is_context_input(text.trim())
+                {
+                    self.instant(
+                        "messages",
+                        "User message",
+                        time,
+                        Some(clip(&text, DETAIL_LIMIT)),
+                    );
+                }
             }
             "message" if s(v, "role") == "assistant" && !self.metadata_only => {
-                self.instant(
-                    "messages",
-                    if s(v, "phase") == "final_answer" {
-                        "Final answer"
-                    } else {
-                        "Assistant message"
-                    },
-                    time,
-                    Some(text_content(&v["content"])),
-                );
+                let id = opt(v, "id");
+                if id.as_ref().is_some_and(|key| self.calls.contains_key(key)) {
+                    return;
+                }
+                let index = self.add(Span {
+                    track: "messages".into(),
+                    name: assistant_label(v).into(),
+                    start_time: time,
+                    end_time: time,
+                    status: "complete".into(),
+                    output: Some(text_content(&v["content"])),
+                    call_id: id.clone(),
+                    ..Default::default()
+                });
+                if let (Some(i), Some(key)) = (index, id) {
+                    self.calls.insert(key, i);
+                }
             }
             "agent_message" => {
                 if self.parsed.metadata.parent_id.is_some() {
@@ -1421,25 +1562,10 @@ impl Engine {
         let kind = s(v, "type");
         match kind {
             "task_started" | "turn_started" => {
-                self.ensure_turn(s(v, "turn_id"), time);
+                self.ensure_turn(s(v, "turn_id"), trace::anchor(v,"started_at",time));
             }
             "task_complete" | "turn_complete" | "turn_aborted" => {
-                let previous_active = self.active_turn;
-                let index = if !s(v, "turn_id").is_empty() {
-                    self.ensure_turn(s(v, "turn_id"), time)
-                } else if let Some(i) = self.active_turn {
-                    i
-                } else {
-                    return;
-                };
-                self.parsed.turns[index].end_time = time.max(self.parsed.turns[index].start_time);
-                self.parsed.turns[index].status = if kind == "turn_aborted" {
-                    "aborted"
-                } else {
-                    "complete"
-                }
-                .into();
-                self.active_turn = previous_active.filter(|&active| active != index);
+                self.close_turn(v, time);
             }
             "user_message" => {
                 self.ensure_turn("", time);
@@ -1456,7 +1582,9 @@ impl Engine {
             "model_reroute" => {
                 self.model(v);
             }
+            "thread_rolled_back"=>self.parsed.warnings.push("This recording contains a rollback. Earlier activity is preserved in the timeline.".into()),
             "thread_settings_applied" => {
+                if opt(&v["thread_settings"],"thread_id").is_some_and(|id|id!=self.parsed.metadata.id){return}
                 self.model(&v["thread_settings"]);
                 if let Some(index) = self.active_turn {
                     self.parsed.turns[index]
@@ -1470,11 +1598,7 @@ impl Engine {
             _ if self.metadata_only => (),
             "agent_message" => self.instant(
                 "messages",
-                if s(v, "phase") == "final_answer" {
-                    "Final answer"
-                } else {
-                    "Assistant message"
-                },
+                assistant_label(v),
                 time,
                 Some(clip(s(v, "message"), DETAIL_LIMIT)),
             ),
@@ -1551,8 +1675,8 @@ impl Engine {
             "CollabAgentToolCall" => s(item, "tool"),
             "McpToolCall" => s(item, "tool"),
             "FunctionCallOutput" => s(item, "name"),
-            "Reasoning" => "Inference",
-            "AgentMessage" => "Assistant message",
+            "Extension" if !s(item, "kind").is_empty() => s(item, "kind"),
+            "AgentMessage" => assistant_label(item),
             "UserMessage" => "User message",
             _ => kind,
         };
@@ -1564,7 +1688,17 @@ impl Engine {
             "Reasoning" => "inference",
             "AgentMessage" | "UserMessage" => "messages",
             "Extension" => {
-                if s(item, "kind").contains("web") {
+                if matches!(
+                    normalized(name).as_str(),
+                    "websearch"
+                        | "web_search"
+                        | "imagegeneration"
+                        | "image_generation"
+                        | "imageview"
+                        | "image_view"
+                        | "imagegen"
+                        | "image_gen"
+                ) {
                     "web"
                 } else {
                     "tools"
@@ -1572,51 +1706,53 @@ impl Engine {
             }
             _ => classify(name, &args),
         };
-        if kind == "FunctionCallOutput" {
-            if let Some(&index) = self.calls.get(id) {
-                let span = &mut self.parsed.spans[index];
-                span.end_time = end.max(span.start_time);
-                span.status = "complete".into();
-                span.output = item.get("output").map(detail);
-                span.output_line = Some(self.line_number);
-                return;
-            }
-        }
+        let decoded = item["output"]
+            .as_str()
+            .and_then(|t| serde_json::from_str::<Value>(t).ok());
+        let failed = output_failed(item)
+            || output_failed(&item["result"])
+            || output_failed(decoded.as_ref().unwrap_or(&item["output"]))
+            || !item["error"].is_null()
+            || !item["failure"].is_null()
+            || item["success"] == false
+            || matches!(s(item, "status"), "failed" | "declined" | "error");
+        let status = if failed {
+            "error"
+        } else if s(item, "status") == "interrupted" {
+            "aborted"
+        } else if !completed || matches!(s(item, "status"), "inProgress" | "in_progress") {
+            "running"
+        } else {
+            "complete"
+        };
         let index = if let Some(&index) = self.calls.get(id) {
             let span = &mut self.parsed.spans[index];
-            if start < end {
+            if kind == "FunctionCallOutput" && span.timing_line.is_some() {
+                if failed {
+                    span.status = "error".into()
+                }
+                if span.output.is_none() || failed {
+                    span.output = item.get("output").map(detail);
+                    span.output_line = Some(self.line_number);
+                }
+                return;
+            }
+            if event["started_at_ms"].as_i64().is_some_and(|t| t > 0) {
                 span.start_time = start;
             }
             span.end_time = end.max(span.start_time);
-            span.status = if span.status == "error"
-                || item["exit_code"].as_i64().is_some_and(|c| c != 0)
-                || matches!(s(item, "status"), "failed" | "error")
-            {
-                "error"
-            } else if completed {
-                "complete"
-            } else {
-                "running"
+            if span.status != "error" {
+                span.status = status.into()
             }
-            .into();
             Some(index)
         } else {
-            let status = if item["exit_code"].as_i64().is_some_and(|c| c != 0)
-                || matches!(s(item, "status"), "failed" | "error")
-            {
-                "error"
-            } else if completed {
-                "complete"
-            } else {
-                "running"
-            };
             self.add(Span {
                 track: track.into(),
                 name: name.into(),
                 start_time: start,
                 end_time: end,
                 status: status.into(),
-                inferred: start == end && kind == "Reasoning",
+
                 call_id: (!id.is_empty()).then(|| id.into()),
                 turn_id: opt(event, "turn_id"),
                 args: (!args.is_empty()).then(|| args.clone()),
@@ -1628,6 +1764,24 @@ impl Engine {
                 self.calls.insert(id.into(), index);
             }
             let span = &mut self.parsed.spans[index];
+            if kind == "AgentMessage" && span.track == "messages" {
+                if name != "Assistant message" || span.name.is_empty() {
+                    span.name = name.into();
+                }
+                span.source_line = Some(self.line_number);
+            }
+            span.elapsed_ms = item["durationMs"]
+                .as_f64()
+                .filter(|n| *n >= 0.)
+                .or_else(|| {
+                    let duration = &item["duration"];
+                    let secs = duration["secs"].as_u64()?;
+                    let nanos = duration["nanos"].as_u64()?;
+                    (nanos < 1_000_000_000).then_some((secs as f64) * 1000. + nanos as f64 / 1e6)
+                });
+            if completed && event["completed_at_ms"].as_i64().is_some_and(|n| n > 0) {
+                span.timing_line = Some(self.line_number);
+            }
             span.output = record_output(item)
                 .map(|output| clip(&output, DETAIL_LIMIT))
                 .or_else(|| {
@@ -1641,7 +1795,26 @@ impl Engine {
                         .is_some_and(|parts| !parts.is_empty())
                 })
             {
-                span.output = Some(detail(item));
+                let mut summary = String::new();
+                for part in item["summary_text"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if summary.len() >= DETAIL_LIMIT {
+                        break;
+                    }
+                    if !summary.is_empty() {
+                        summary.push('\n');
+                    }
+                    summary.push_str(&clip(part, DETAIL_LIMIT.saturating_sub(summary.len())));
+                }
+                span.output = Some(if summary.is_empty() {
+                    "Recorded reasoning".into()
+                } else {
+                    summary
+                });
             }
             span.output_line = Some(self.line_number);
             if !args.is_empty() {
@@ -1810,6 +1983,10 @@ impl Engine {
         if self.finished {
             return &self.parsed;
         }
+        if !self.utf8_tail.is_empty() {
+            self.utf8_tail.clear();
+            self.push("�");
+        }
         if !self.pending_line.is_empty() {
             let line = std::mem::take(&mut self.pending_line);
             self.line(&line);
@@ -1879,71 +2056,7 @@ impl Engine {
                 operation.target_ids.sort();
                 operation.target_ids.dedup();
             }
-            let turns = self.parsed.turns.clone();
-            for turn in turns {
-                self.add(Span {
-                    track: "turns".into(),
-                    name: format!("Turn {}", turn.index + 1),
-                    turn_id: Some(turn.id.clone()),
-                    start_time: turn.start_time,
-                    end_time: turn.end_time,
-                    status: turn.status.clone(),
-                    source_line: turn.source_line,
-                    ..Default::default()
-                });
-                // Union occupied intervals before complementing; overlapping code/tool events do not double-count time.
-                let mut occupied: Vec<(f64, f64)> = self
-                    .parsed
-                    .spans
-                    .iter()
-                    .filter(|s| {
-                        s.turn_id.as_deref() == Some(turn.id.as_str())
-                            && !matches!(s.track.as_str(), "turns" | "messages" | "system")
-                            && s.end_time > s.start_time
-                    })
-                    .map(|s| {
-                        (
-                            s.start_time.max(turn.start_time),
-                            s.end_time.min(turn.end_time),
-                        )
-                    })
-                    .filter(|(a, b)| b > a)
-                    .collect();
-                occupied.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let mut cursor = turn.start_time;
-                for (start, end) in occupied
-                    .into_iter()
-                    .chain(std::iter::once((turn.end_time, turn.end_time)))
-                {
-                    if start - cursor >= 1.0 {
-                        self.add(Span {
-                            track: "inference".into(),
-                            name: "Inference".into(),
-                            turn_id: Some(turn.id.clone()),
-                            start_time: cursor,
-                            end_time: start,
-                            status: "complete".into(),
-                            inferred: true,
-                            ..Default::default()
-                        });
-                    }
-                    cursor = cursor.max(end);
-                }
-            }
-            if self
-                .parsed
-                .spans
-                .iter()
-                .any(|s| s.inferred && s.track == "inference")
-            {
-                self.parsed.warnings.push("Inference / unobserved spans are gaps between recorded operations, not measured API request latencies; gaps can include scheduling, user input, or persistence delay.".into());
-            }
-            self.parsed.spans.sort_by(|a, b| {
-                a.start_time
-                    .total_cmp(&b.start_time)
-                    .then_with(|| a.end_time.total_cmp(&b.end_time))
-            });
-            self.parsed.log_entries = log::derive(&self.parsed);
+            self.project();
         }
         &self.parsed
     }
@@ -1995,6 +2108,9 @@ impl MetadataScanner {
             parser: Engine::new(true),
         }
     }
+    pub fn push_bytes(&mut self, bytes: &[u8]) {
+        self.parser.push_bytes(bytes)
+    }
     pub fn push(&mut self, chunk: &str) {
         self.parser.push(chunk);
     }
@@ -2018,6 +2134,9 @@ impl SessionParser {
         Self {
             parser: Engine::new(false),
         }
+    }
+    pub fn push_bytes(&mut self, bytes: &[u8]) {
+        self.parser.push_bytes(bytes)
     }
     pub fn push(&mut self, chunk: &str) {
         self.parser.push(chunk);

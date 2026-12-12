@@ -1,6 +1,6 @@
 # Codex rollout format and trace model
 
-The parser was designed against a local Codex checkout at commit `a51608398d53b6d23ed98b8287de415b35f1eea5` and read-only inspection of active and archived sessions on 2026-09-07. It accepts multiple historical formats instead of assuming that the current protocol describes every saved file. No real prompts, commands, outputs, IDs or session files are included in test fixtures.
+The [December recording audit](implementation-notes.md) updates the earlier sources below. The parser was designed against a local Codex checkout at commit `a51608398d53b6d23ed98b8287de415b35f1eea5` and read-only inspection of active and archived sessions on 2026-09-07. It accepts multiple historical formats instead of assuming that the current protocol describes every saved file. No real prompts, commands, outputs, IDs or session files are included in test fixtures.
 
 ## Source inventory
 
@@ -17,7 +17,7 @@ The authoritative source files inspected are:
 
 ## Files on disk and the title index
 
-The selected directory is the Codex home, normally `~/.codex`. The viewer recursively discovers plain `.jsonl` files under both `sessions/` and `archived_sessions/`; their content uses the same rollout reader. Current new active files are created under `sessions/YYYY/MM/DD/`, using the machine's local creation date. Older active layouts can be flatter, so discovery does not require a fixed directory depth. An archived session can contain the child files needed by an active parent, and vice versa; graph resolution uses the complete selected inventory.
+The selected directory is the Codex home, normally `~/.codex`. The viewer recursively discovers plain `rollout-*.jsonl` files under both `sessions/` and `archived_sessions/`; their content uses the same rollout reader. Current new active files are created under `sessions/YYYY/MM/DD/`, using the machine's local creation date. Older active layouts can be flatter, so discovery does not require a fixed directory depth. An archived session can contain the child files needed by an active parent, and vice versa; graph resolution uses the complete selected inventory.
 
 Ordinary basenames are `rollout-YYYY-MM-DDTHH-MM-SS-<thread_id>.jsonl`. The timestamp in the filename is a discovery aid, not the source of span timing. The first physical session metadata identifies the file's thread; record timestamps provide timing. An active file is append-only and may end with an incomplete JSON line while Codex writes it. Resuming can append more turns. A refresh validates file size and modification time before reusing cached metadata.
 
@@ -83,23 +83,26 @@ Older archived files also contain a bare first metadata object, `record_type` ma
 
 Every loaded agent session is a track group. Tracks are populated from recorded evidence and empty tracks can be hidden. Times are Unix milliseconds; zero-duration events remain selectable.
 
-| Track ID         | Meaning and recorded evidence                                                                                                                                                                             |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `turns`          | `task_started` / `turn_started` to `task_complete` / `turn_complete` or `turn_aborted`; open turns end at the last recorded timestamp.                                                                    |
-| `inference`      | Rich `Reasoning` item lifecycle where available. Otherwise gaps left after unioning recorded tool intervals within a turn. Gaps are internally marked uncertain and are not measured API request latency. |
-| `shell`          | Function shell calls and outputs; rich `CommandExecution`; legacy exec begin/end.                                                                                                                         |
-| `files`          | `apply_patch`, rich `FileChange`, legacy patch events.                                                                                                                                                    |
-| `skills`         | Shell reads containing `SKILL.md`; this is a content-based classification of the command.                                                                                                                 |
-| `code`           | Code-mode `exec` or `js` wrappers. Rich nested tool events form their own spans and can overlap the wrapper.                                                                                              |
-| `agent_dispatch` | Spawn, resume, interrupt and close; child activity lifecycle markers.                                                                                                                                     |
-| `agent_wait`     | Explicit wait calls and their outputs. A timeout is a wait, not a demonstrated child-completion dependency.                                                                                               |
-| `agent_messages` | Outgoing send/followup operations and incoming inter-agent messages.                                                                                                                                      |
-| `tools`          | MCP, connector, generic and tool-search calls.                                                                                                                                                            |
-| `web`            | Web search, image generation/viewing, media extension items.                                                                                                                                              |
-| `approval`       | User input and permission tools; explicit approval events when a supplied log contains them.                                                                                                              |
-| `context`        | Compaction markers and rich context-compaction items.                                                                                                                                                     |
-| `messages`       | User and assistant messages. These are presentation events, excluded from blocking-path duration.                                                                                                         |
-| `system`         | Explicit diagnostics when supplied. Current standard rollouts discard many diagnostic events.                                                                                                             |
+| Track ID                           | Meaning and recorded evidence                                                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `turns`                            | `task_started` / `turn_started` to `task_complete` / `turn_complete` or `turn_aborted`; open turns end at the last recorded timestamp. |
+| `inference`                        | Legacy internal name for recorded Reasoning lifecycle items only.                                                                      |
+| `gap`                              | Unattributed intervals after subtracting covered operations from the turn.                                                             |
+| `usage`                            | Instantaneous response or compaction accounting, keyed by response ID.                                                                 |
+| `commentary`, `assistant`, `final` | Recorded assistant messages by phase.                                                                                                  |
+| `shell`                            | Function shell calls and outputs; rich `CommandExecution`; legacy exec begin/end.                                                      |
+| `files`                            | `apply_patch`, rich `FileChange`, legacy patch events.                                                                                 |
+| `skills`                           | Shell reads containing `SKILL.md`; this is a content-based classification of the command.                                              |
+| `code`                             | Code-mode `exec` or `js` wrappers. Rich nested tool events form their own spans and can overlap the wrapper.                           |
+| `agent_dispatch`                   | Spawn, resume, interrupt and close; child activity lifecycle markers.                                                                  |
+| `agent_wait`                       | Explicit wait calls and their outputs. A timeout is a wait, not a demonstrated child-completion dependency.                            |
+| `agent_messages`                   | Outgoing send/followup operations and incoming inter-agent messages.                                                                   |
+| `tools`                            | MCP, connector, generic and tool-search calls.                                                                                         |
+| `web`                              | Web search, image generation/viewing, media extension items.                                                                           |
+| `approval`                         | User input and permission tools; explicit approval events when a supplied log contains them.                                           |
+| `context`                          | Compaction markers and rich context-compaction items.                                                                                  |
+| `messages`                         | User inputs.                                                                                                                           |
+| `system`                           | Explicit diagnostics when supplied. Current standard rollouts discard many diagnostic events.                                          |
 
 ## Timing, pairing and errors
 
@@ -113,7 +116,9 @@ Turn model selection uses `turn_context.model`, `thread_settings_applied.thread_
 
 Token records contain reported usage, not request-start timestamps. The parser does not translate token-count updates into precise inference duration or TTFT. Realtime packets, retained context, security scores, and world-state payloads are accepted but are not expanded into detailed tracks in this version.
 
-Explicit `Reasoning` items and reconstructed gaps both use the timeline label `Inference`. Their timing evidence remains distinct: rich reasoning items retain recorded start/end times, while gaps keep an internal inferred flag. Selecting a rich item retrieves its original summary and raw reasoning fields. A generated review prompt beginning with the exact known history-assessment prefix is labeled `Review tool request` only when the recorded model is `codex-auto-review`; its complete prompt remains unchanged.
+The recorder timestamp is a write observation. Turn start and completion fields use whole seconds. Within the same second we retain the finer observation timestamp. Recorded duration and first-token latency are separate turn metrics. Compaction replacement history is context and never replayed as new work. A response ID can associate usage with compaction. Repeated accounting remains visible.
+
+A delegated action can carry an independent `exec-UUID`. A same-turn timed action contained by a unique active code wrapper may reference it via `cellWindow`. This is temporal evidence only. Overlapping active cells, waits, incomplete wrappers and actions outside the wrapper may remain unlinked. Submitted source is never interpreted as an execution inventory.
 
 ## Agent graph and history
 
@@ -133,7 +138,7 @@ Some historical task bodies are encrypted. A child records an explicit `encrypte
 
 Logical conversation messages come only from actual assistant/user roles and agent communications. Injected developer/system instructions are not normalized as assistant messages, and known user-context wrappers are excluded from the session log. Legitimate user/assistant XML remains content unless it begins with a reserved user-context prefix described above.
 
-`ParsedSession.logEntries` is a compact Rust projection ordered by timestamp. Each entry contains `id`, `spanId`, `sessionId`, optional `turnId`, `role`, `title`, `timestamp`, and optional `phase: call | result`. Tool calls/results share an existing span and use its start/end timestamps. Bodies are not copied into the projection. Message duplicates with identical role, turn, timestamp and body are collapsed; identical text recorded later remains a separate entry. A turn prompt without a corresponding user/incoming message span receives a user entry referencing its turn span at turn start. Synthetic inference gaps and turn envelopes do not otherwise create log entries. Explicit reasoning is included only when recorded content is present. Older parsed JSON without `logEntries` deserializes with an empty projection.
+`ParsedSession.logEntries` is a compact Rust projection ordered by timestamp. Each entry contains `id`, `spanId`, `sessionId`, optional `turnId`, `role`, `title`, `timestamp`, and optional `phase: call | result`. Tool calls/results share an existing span and use its start/end timestamps. Bodies are not copied into the projection. Message duplicates with identical role, turn, timestamp and body are collapsed; identical text recorded later remains a separate entry. A turn prompt without a corresponding user/incoming message span receives a user entry referencing its turn span at turn start. Synthetic unattributed intervals and turn envelopes do not otherwise create log entries. Explicit reasoning is included only when recorded content is present. Older parsed JSON without `logEntries` deserializes with an empty projection.
 
 WASM exports `parse_session(text)` and `scan_metadata(text)` for small inputs; `SessionParser` and `MetadataScanner` expose `push(chunk)` and `finish()` for streaming browser files. The browser owns UTF-8 decoding. The native benchmark uses the same engine with a bounded incremental decoder.
 
@@ -147,7 +152,7 @@ Trace excerpts are not the full-detail store. Every recorded span carries 1-base
 
 ## Critical path model
 
-Rust builds communication flows, span aggregates and the reconstructed blocking chain. A sweep across operation boundaries partitions time without double-counting nested wrappers: concrete tools take precedence over code wrappers, which take precedence over inference gaps. A wait can enter a child's path only when a completed child turn is recorded inside the wait. Running children, unknown targets and cycles leave the wait in place. The latest observed completion among wait targets is selected; unknown scheduling dependencies are not asserted as exact causal facts. Adjacent segments from the same operation are coalesced and repetition statistics count an operation once even when nesting splits its contribution.
+Rust builds communication flows, span aggregates and the reconstructed blocking chain. A sweep across operation boundaries partitions time without double-counting nested wrappers: concrete tools take precedence over code wrappers, which take precedence over unattributed intervals. A wait can enter a child's path only when a completed child turn is recorded inside the wait. Running children, unknown targets and cycles leave the wait in place. The latest observed completion among wait targets is selected; unknown scheduling dependencies are not asserted as exact causal facts. Adjacent segments from the same operation are coalesced and repetition statistics count an operation once even when nesting splits its contribution.
 
 The analysis API is `analyze_sessions(json, rootId, startMs, endMs)` and returns `{flows, path, statistics}`. `path` contains ordered clipped segments, total time, internal observed/uncertain totals, aggregated path operations and suggestions. `aggregate_spans(json)` supports selection summaries. Browser components display these normalized results rather than deriving a second engine model.
 

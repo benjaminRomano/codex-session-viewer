@@ -9,12 +9,18 @@ use std::{
 };
 
 fn discover(path: &Path, paths: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    if !path.symlink_metadata()?.is_dir() {
+        return Ok(());
+    }
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         let ty = entry.file_type()?;
         if ty.is_dir() {
             discover(&entry.path(), paths)?;
-        } else if ty.is_file() && entry.path().extension().is_some_and(|v| v == "jsonl") {
+        } else if ty.is_file()
+            && entry.file_name().to_string_lossy().starts_with("rollout-")
+            && entry.path().extension().is_some_and(|v| v == "jsonl")
+        {
             paths.push(entry.path());
         }
     }
@@ -62,36 +68,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ) = (0, 0, 0, 0, 0);
     let mut identities = HashSet::new();
     let mut buffer = vec![0u8; 256 * 1024];
+    let (mut partial, mut children_seen, mut usage, mut links, mut invalid_log) = (0, 0, 0, 0, 0);
+    let mut cell_actions = 0;
     for path in &paths {
         let tick = Instant::now();
         let mut reader = BufReader::new(fs::File::open(path)?);
         let mut parser = Engine::new(!trace);
-        let mut pending = Vec::new();
         loop {
             let n = reader.read(&mut buffer)?;
             if n == 0 {
                 break;
             }
             bytes += n as u64;
-            pending.extend_from_slice(&buffer[..n]);
-            let valid = match std::str::from_utf8(&pending) {
-                Ok(_) => pending.len(),
-                Err(e) => e.valid_up_to(),
-            };
-            if valid > 0 {
-                parser.push(std::str::from_utf8(&pending[..valid])?);
-                pending.drain(..valid);
-            }
-            // Bad UTF-8 is not allowed to grow the incremental decoder unboundedly.
-            if pending.len() > 4 {
-                parser.push(&String::from_utf8_lossy(&pending));
-                pending.clear();
-            }
-        }
-        if !pending.is_empty() {
-            parser.push(&String::from_utf8_lossy(&pending));
+            parser.push_bytes(&buffer[..n]);
         }
         let parsed = parser.finish();
+        if trace {
+            let ids: HashSet<_> = parsed.spans.iter().map(|s| &s.id).collect();
+            for span in &parsed.spans {
+                if let Some(parent) = &span.cell_window {
+                    cell_actions += 1;
+                    invalid_spans += usize::from(!ids.contains(parent));
+                }
+            }
+            invalid_log += parsed
+                .log_entries
+                .iter()
+                .filter(|e| !ids.contains(&e.span_id))
+                .count();
+            partial += parsed
+                .turns
+                .iter()
+                .filter(|t| matches!(t.status.as_str(), "running" | "incomplete"))
+                .count();
+            usage += parsed.spans.iter().filter(|s| s.usage.is_some()).count();
+            links += parsed.agent_operations.len();
+            children_seen += usize::from(parsed.metadata.parent_id.is_some());
+            invalid_spans += parsed
+                .spans
+                .iter()
+                .filter(|s| {
+                    (s.usage.is_some() && s.start_time != s.end_time)
+                        || s.track == "inference" && s.inferred
+                })
+                .count();
+        }
         records += parsed.metadata.record_count;
         malformed += parsed.metadata.malformed_lines;
         turns += parsed.metadata.turn_count;
@@ -106,7 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             collisions += 1;
         }
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if stem.len() >= 36 && stem[stem.len() - 36..] != parsed.metadata.id {
+        if stem.len() >= 36 && stem.get(stem.len() - 36..) != Some(parsed.metadata.id.as_str()) {
             identity_mismatches += 1;
         }
         invalid_spans += parsed
@@ -132,9 +153,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!(
         "{}",
-        serde_json::json!({"mode":if trace{"trace"}else{"metadata"},"files":paths.len(),"bytes":bytes,"records":records,"malformedLines":malformed,"oversizedLines":oversized_lines,"oversizedBytes":oversized_bytes,"elidedStrings":elided_strings,"elidedBytes":elided_bytes,"retainedJsonBytes":bytes.saturating_sub(oversized_bytes).saturating_sub(elided_bytes),"uniqueSessionIds":identities.len(),"identityMismatches":identity_mismatches,"identityCollisions":collisions,"invalidSpans":invalid_spans,"turns":turns,"childReferences":children,"spans":spans,"warnings":warnings,"elapsedMs":elapsed*1000.0,"readMegabytesPerSecond":bytes as f64/1e6/elapsed,"fileP50Ms":percentile(0.50),"fileP95Ms":percentile(0.95),"fileMaxMs":percentile(1.0)})
+        serde_json::json!({"cellActions":cell_actions,"partialTurns":partial,"childFiles":children_seen,"usagePoints":usage,"agentOperations":links,"invalidLogReferences":invalid_log,"mode":if trace{"trace"}else{"metadata"},"files":paths.len(),"bytes":bytes,"records":records,"malformedLines":malformed,"oversizedLines":oversized_lines,"oversizedBytes":oversized_bytes,"elidedStrings":elided_strings,"elidedBytes":elided_bytes,"retainedJsonBytes":bytes.saturating_sub(oversized_bytes).saturating_sub(elided_bytes),"uniqueSessionIds":identities.len(),"identityMismatches":identity_mismatches,"identityCollisions":collisions,"invalidSpans":invalid_spans,"turns":turns,"childReferences":children,"spans":spans,"warnings":warnings,"elapsedMs":elapsed*1000.0,"readMegabytesPerSecond":bytes as f64/1e6/elapsed,"fileP50Ms":percentile(0.50),"fileP95Ms":percentile(0.95),"fileMaxMs":percentile(1.0)})
     );
-    if identity_mismatches + collisions + invalid_spans > 0 {
+    if identity_mismatches + collisions + invalid_spans + invalid_log > 0 {
         return Err("Corpus identity or span invariant failed; see aggregate counts.".into());
     }
     Ok(())

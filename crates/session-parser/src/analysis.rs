@@ -3,7 +3,7 @@
 //! scheduling causality or every wait's exact completion dependency.
 use crate::{AgentOperation, ParsedSession, Span};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,7 +29,7 @@ pub struct CriticalPath {
     pub total: f64,
     pub observed: f64,
     pub inferred: f64,
-    pub suggestions: Vec<String>,
+
     pub statistics: Vec<Statistic>,
 }
 #[derive(Clone, Debug, Serialize)]
@@ -42,28 +42,41 @@ pub struct Statistic {
 }
 #[derive(Debug, Serialize)]
 pub struct Analysis {
+    pub parallelism: crate::graph::Parallelism,
     pub flows: Vec<Flow>,
     pub path: CriticalPath,
     pub statistics: Vec<Statistic>,
 }
 
 fn excluded(span: &Span) -> bool {
-    matches!(span.track.as_str(), "turns" | "messages" | "system")
+    matches!(
+        span.track.as_str(),
+        "turns" | "messages" | "assistant" | "commentary" | "final" | "system"
+    )
 }
 fn priority(span: &Span) -> u8 {
     match span.track.as_str() {
-        "inference" => 0,
-        "code" => 1,
-        _ => 2,
+        "gap" => 0,
+        "inference" => 1,
+        "code" => 2,
+        _ => 3,
     }
 }
-fn session_map(sessions: &[ParsedSession]) -> HashMap<&str, &ParsedSession> {
+pub(crate) fn session_map(sessions: &[ParsedSession]) -> HashMap<&str, &ParsedSession> {
     let mut map = HashMap::new();
+    let mut ambiguous = HashSet::new();
+    for session in sessions {
+        if let Some(path) = session.metadata.agent_path.as_deref() {
+            if map.insert(path, session).is_some() {
+                ambiguous.insert(path);
+            }
+        }
+    }
+    for path in ambiguous {
+        map.remove(path);
+    }
     for session in sessions {
         map.insert(session.metadata.id.as_str(), session);
-        if let Some(path) = &session.metadata.agent_path {
-            map.insert(path, session);
-        }
     }
     // Root metadata in older logs omits agent_path even though messages target /root.
     let mut roots = sessions
@@ -74,12 +87,18 @@ fn session_map(sessions: &[ParsedSession]) -> HashMap<&str, &ParsedSession> {
     }
     map
 }
-fn operation_targets<'a>(
+pub(crate) fn operation_targets<'a>(
     by_id: &HashMap<&str, &'a ParsedSession>,
     parent: &ParsedSession,
     operation: &AgentOperation,
     span: &Span,
 ) -> Vec<&'a ParsedSession> {
+    if matches!(
+        span.status.as_str(),
+        "error" | "failed" | "incomplete" | "running"
+    ) {
+        return Vec::new();
+    }
     let outcome = span
         .output
         .as_deref()
@@ -97,7 +116,33 @@ fn operation_targets<'a>(
     let mut targets: Vec<_> = operation
         .target_ids
         .iter()
-        .filter_map(|id| by_id.get(id.as_str()).copied())
+        .filter_map(|id| {
+            if let Some(&peer) = by_id.get(id.as_str()) {
+                return Some(peer);
+            }
+            if id.starts_with('/') {
+                return None;
+            }
+            let mut parts: Vec<_> = parent
+                .metadata
+                .agent_path
+                .as_deref()
+                .unwrap_or("/root")
+                .split('/')
+                .filter(|x| !x.is_empty())
+                .collect();
+            for segment in id.split('/') {
+                match segment {
+                    "" | "." => (),
+                    ".." if parts.len() > 1 => {
+                        parts.pop();
+                    }
+                    ".." => return None,
+                    name => parts.push(name),
+                }
+            }
+            by_id.get(format!("/{}", parts.join("/")).as_str()).copied()
+        })
         .collect();
     if operation.kind == "wait"
         && operation.target_ids.is_empty()
@@ -130,122 +175,7 @@ fn operation_targets<'a>(
     targets.dedup_by(|a, b| a.metadata.id == b.metadata.id);
     targets
 }
-pub fn build_flows(sessions: &[ParsedSession], start: f64, end: f64) -> Vec<Flow> {
-    let by_id = session_map(sessions);
-    let mut flows = Vec::new();
-    let mut seen = HashSet::new();
-    let mut matched_receives = HashSet::new();
-    for session in sessions {
-        let spans: HashMap<&str, &Span> = session
-            .spans
-            .iter()
-            .map(|span| (span.id.as_str(), span))
-            .collect();
-        for op in &session.agent_operations {
-            let Some(source) = spans.get(op.span_id.as_str()) else {
-                continue;
-            };
-            if source.end_time < start || source.start_time > end {
-                continue;
-            }
-            for target in operation_targets(&by_id, session, op, source) {
-                if target.metadata.id == session.metadata.id {
-                    continue;
-                }
-                let endpoint = if op.kind == "wait" {
-                    // An arbitrary child output during a timed-out wait is not a completed join.
-                    let completion = target
-                        .turns
-                        .iter()
-                        .filter(|turn| {
-                            matches!(turn.status.as_str(), "complete" | "completed")
-                                && turn.end_time >= source.start_time
-                                && turn.end_time <= source.end_time
-                        })
-                        .max_by(|a, b| a.end_time.total_cmp(&b.end_time));
-                    completion.and_then(|turn| {
-                        target
-                            .spans
-                            .iter()
-                            .filter(|span| {
-                                span.end_time <= turn.end_time
-                                    && span.end_time >= source.start_time
-                                    && span.track != "turns"
-                            })
-                            .max_by(|a, b| a.end_time.total_cmp(&b.end_time))
-                    })
-                } else if op.kind == "send" {
-                    target
-                        .spans
-                        .iter()
-                        .filter(|span| {
-                            span.track == "agent_messages"
-                                && span.name == "Agent message received"
-                                && span.start_time >= source.start_time
-                                && !matched_receives.contains(span.id.as_str())
-                                && span.target_agent_id.as_deref().is_none_or(|sender| {
-                                    sender == session.metadata.id
-                                        || by_id.get(sender).is_some_and(|origin| {
-                                            origin.metadata.id == session.metadata.id
-                                        })
-                                })
-                        })
-                        .min_by(|a, b| {
-                            let correlates = |span: &Span| {
-                                source.call_id.is_some() && source.call_id == span.call_id
-                            };
-                            correlates(b)
-                                .cmp(&correlates(a))
-                                .then_with(|| a.start_time.total_cmp(&b.start_time))
-                                .then_with(|| a.id.cmp(&b.id))
-                        })
-                } else {
-                    target
-                        .spans
-                        .iter()
-                        .filter(|span| span.track != "turns" && span.start_time >= op.timestamp)
-                        .min_by(|a, b| a.start_time.total_cmp(&b.start_time))
-                };
-                let Some(endpoint) = endpoint else {
-                    continue;
-                };
-                if endpoint.end_time < start || endpoint.start_time > end {
-                    continue;
-                }
-                if op.kind == "send" {
-                    matched_receives.insert(endpoint.id.as_str());
-                }
-                let (source_id, target_id) = if op.kind == "wait" {
-                    (&endpoint.id, &source.id)
-                } else {
-                    (&source.id, &endpoint.id)
-                };
-                let id = format!("{source_id}:{target_id}:{}", op.kind);
-                if seen.insert(id.clone()) {
-                    flows.push(Flow {
-                        id,
-                        source_span_id: source_id.clone(),
-                        target_span_id: target_id.clone(),
-                        kind: op.kind.clone(),
-                        inferred: true,
-                        source_time: if op.kind == "wait" {
-                            endpoint.end_time
-                        } else {
-                            source.start_time
-                        },
-                        target_time: if op.kind == "wait" {
-                            source.end_time
-                        } else {
-                            endpoint.start_time
-                        },
-                    });
-                }
-            }
-        }
-    }
-    flows
-}
-
+pub use crate::graph::build_flows;
 fn append(segments: &mut Vec<CriticalSegment>, span: &Span, start: f64, end: f64) {
     if end <= start {
         return;
@@ -274,7 +204,7 @@ fn walk(
     let Some(session) = by_id.get(id) else {
         return Vec::new();
     };
-    if !visited.insert(session.metadata.id.clone()) {
+    if visited.len() >= 128 || !visited.insert(session.metadata.id.clone()) {
         return Vec::new();
     }
     let spans: Vec<&Span> = session
@@ -302,31 +232,28 @@ fn walk(
             .then_with(|| a.1.cmp(&b.1))
             .then_with(|| a.2.cmp(&b.2))
     });
-    let mut active = HashSet::new();
+    // Nonnegative finite duration bits preserve numeric order. A sorted
+    // active set avoids scanning every concurrent span at every boundary.
+    let mut active = BTreeSet::new();
     let mut segments = Vec::new();
     let mut previous = start;
     for (time, is_start, index) in events {
         if time > previous {
-            let selected = active
-                .iter()
-                .copied()
-                .map(|i: usize| spans[i])
-                .min_by(|a, b| {
-                    priority(b)
-                        .cmp(&priority(a))
-                        .then_with(|| {
-                            (a.end_time - a.start_time).total_cmp(&(b.end_time - b.start_time))
-                        })
-                        .then_with(|| a.id.cmp(&b.id))
-                });
-            if let Some(span) = selected {
-                append(&mut segments, span, previous, time);
+            if let Some(&(_, _, _, i)) = active.first() {
+                append(&mut segments, spans[i], previous, time);
             }
         }
+        let span = spans[index];
+        let key = (
+            std::cmp::Reverse(priority(span)),
+            (span.end_time - span.start_time).to_bits(),
+            span.id.as_str(),
+            index,
+        );
         if is_start {
-            active.insert(index);
+            active.insert(key);
         } else {
-            active.remove(&index);
+            active.remove(&key);
         }
         previous = time;
     }
@@ -405,21 +332,6 @@ pub fn aggregate(spans: &[Span]) -> Vec<Statistic> {
     });
     rows
 }
-fn duration(ms: f64) -> String {
-    if ms < 1.0 {
-        format!("{:.0} µs", ms * 1000.0)
-    } else if ms < 1000.0 {
-        format!("{ms:.0} ms")
-    } else if ms < 60_000.0 {
-        format!("{:.2} s", ms / 1000.0)
-    } else {
-        format!(
-            "{}m {:.0}s",
-            (ms / 60_000.0).floor(),
-            ms % 60_000.0 / 1000.0
-        )
-    }
-}
 pub fn critical_path(
     sessions: &[ParsedSession],
     root_id: &str,
@@ -455,31 +367,12 @@ pub fn critical_path(
         span.end_time += segment.duration;
     }
     let stats = aggregate(&merged.into_values().collect::<Vec<_>>());
-    let mut suggestions = Vec::new();
-    if let Some(slowest) = stats.first() {
-        suggestions.push(format!("{} accounts for {} of the critical path. Inspect its inputs and output before optimizing it.",slowest.name,duration(slowest.total)));
-    }
-    if let Some(repeated) = stats
-        .iter()
-        .filter(|s| s.count >= 3)
-        .max_by_key(|s| s.count)
-    {
-        suggestions.push(format!("{} occurs {} times on the path. Combining independent calls may reduce dispatch overhead.",repeated.name,repeated.count));
-    }
-    let waiting: f64 = segments
-        .iter()
-        .filter(|s| s.span.track == "agent_wait")
-        .map(|s| s.duration)
-        .sum();
-    if waiting > 1000.0 {
-        suggestions.push(format!("{} remains in agent waits. Check whether work can start earlier or use a narrower completion dependency.",duration(waiting)));
-    }
     CriticalPath {
         segments,
         total: observed + inferred,
         observed,
         inferred,
-        suggestions,
+
         statistics: stats,
     }
 }
@@ -496,6 +389,7 @@ pub fn analyze(sessions: &[ParsedSession], root_id: &str, start: f64, end: f64) 
         })
         .collect();
     Analysis {
+        parallelism: crate::graph::parallelism(sessions, start, end),
         flows: build_flows(sessions, start, end),
         path: critical_path(sessions, root_id, start, end),
         statistics: aggregate(&spans),

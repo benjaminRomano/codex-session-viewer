@@ -46,7 +46,7 @@ pub fn derive(session: &ParsedSession) -> Vec<LogEntry> {
         .collect();
     for span in &session.spans {
         let role = match span.track.as_str() {
-            "turns" => continue,
+            "turns" | "usage" | "gap" => continue,
             "inference"
                 if span.call_id.is_some()
                     && span.output.as_ref().is_some_and(|text| !text.is_empty()) =>
@@ -55,7 +55,7 @@ pub fn derive(session: &ParsedSession) -> Vec<LogEntry> {
             }
             "inference" => continue,
             "messages" if span.name == "User message" => "user",
-            "messages" => "assistant",
+            "messages" | "assistant" | "commentary" | "final" => "assistant",
             "agent_messages" if span.name == "Agent message received" => "agent",
             "system" | "context" => "system",
             _ => "tool",

@@ -1,37 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Activity,
-  ArrowLeft,
-  ChevronRight,
-  FolderOpen,
-  X,
-  Keyboard,
-  LoaderCircle,
-  Menu,
-  Link,
-} from 'lucide-react';
-import { Timeline } from './components/Timeline';
+import { Graders } from './components/Graders';
+import { localKey, LocalHost } from './lib/local-host';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Activity, FolderOpen, X, Keyboard, LoaderCircle, Menu, Link } from 'lucide-react';
+import { Workspace } from './components/Workspace';
 import { Sidebar } from './components/Sidebar';
-import { SessionLog } from './components/SessionLog';
-import { SpanDetails, type LoadDetail } from './components/SpanDetails';
+import type { LoadDetail } from './components/SpanDetails';
 import { readSessionLink, sessionPath, type SessionLink } from './lib/session-link';
 import { ParserPool } from './lib/parser-pool';
 import { SessionStore, type ScanProgress, type SessionGraph } from './lib/session-store';
-import { useEngineAnalysis, formatDuration } from './lib/engine';
-import {
-  TRACK_LABELS,
-  type ParsedSession,
-  type SessionEntry,
-  type Span,
-  type TimeRange,
-  type Turn,
-} from './types';
+import type { ParsedSession, SessionEntry } from './types';
 const demoIds = ['demo-root', 'demo-parser', 'demo-timeline', 'demo-review'];
 const bytes = (n: number) =>
   n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(1)} MB`;
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isEngineError = (message: string) => message.includes('parser engine could not be loaded');
 const pool = new ParserPool();
+const local = localKey ? new LocalHost(localKey) : undefined;
 const services = { pool, store: new SessionStore(pool) };
 if (import.meta.hot) import.meta.hot.dispose(() => services.store.dispose());
 
@@ -48,6 +32,7 @@ function OpenDialog({
   onOpen,
   onFiles,
   onDemo,
+  onImport,
   saved,
   onReconnect,
   sessionLink,
@@ -57,6 +42,7 @@ function OpenDialog({
   onOpen: () => void;
   onFiles: (files: FileList) => void;
   onDemo: () => void;
+  onImport: () => void;
   saved: boolean;
   onReconnect: () => void;
   sessionLink?: SessionLink;
@@ -86,53 +72,20 @@ function OpenDialog({
       >
         <X size={18} />
       </button>
-      <div className="dialog-icon">
-        <FolderOpen size={28} />
+      <div className="source-heading">
+        <Activity size={20} />
+        Codex Session Viewer
       </div>
       <h1>{sessionLink ? 'Open linked session' : 'Open your Codex sessions'}</h1>
       {sessionLink && (
         <p>
-          Session <code>{sessionLink.sessionId}</code>
-          {sessionLink.turnId && (
-            <>
-              {' '}
-              · Turn <code>{sessionLink.turnId}</code>
-            </>
-          )}
-          . Only this rollout file will be loaded.
+          Choose the rollout for <code>{sessionLink.sessionId}</code>. Only this thread will open.
         </p>
       )}
       <p>
-        Choose your <code>~/.codex</code> folder. Sessions and archived sessions are read directly
-        from your disk.
+        Read active and archived traces from <code>~/.codex</code>. Files stay on this computer. The
+        browser caches titles and agent descriptions.
       </p>
-      <ol className="directory-steps">
-        <li>
-          <span>1</span>
-          <div>Open the folder picker below.</div>
-        </li>
-        <li>
-          <span>2</span>
-          <div>
-            On macOS, press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>G</kbd> and enter <code>~/.codex</code>.
-            <small>
-              Or press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>.</kbd> to show hidden folders in Finder.
-            </small>
-          </div>
-        </li>
-        <li>
-          <span>3</span>
-          <div>
-            Select the folder and allow read access.
-            <small>
-              Windows: <code>%USERPROFILE%\.codex</code> · Linux: <code>~/.codex</code>
-            </small>
-          </div>
-        </li>
-      </ol>
-      <div className="local-note">
-        Files stay local. The cached index includes session titles and agent descriptions.
-      </div>
       <div className="dialog-actions">
         <button onClick={onDemo}>Explore example</button>
         {saved && <button onClick={onReconnect}>Reconnect folder</button>}
@@ -143,16 +96,41 @@ function OpenDialog({
           <FolderOpen size={16} /> Choose .codex folder
         </button>
       </div>
-      {'showDirectoryPicker' in window ? (
-        <button className="text-button fallback-button" onClick={() => files.current?.click()}>
-          Use folder upload instead
+      {!sessionLink && (
+        <button className="drop-target" onClick={onImport}>
+          Choose or drop .jsonl files · Include related agents together
         </button>
-      ) : (
-        <p className="compatibility">
-          This browser uses a folder import. Chrome or Edge can remember folder access for
-          refreshes.
-        </p>
       )}
+      <details className="directory-help">
+        <summary>Find the hidden folder</summary>
+        <p>
+          In the macOS picker press <kbd>⌘ ⇧ G</kbd> and enter <code>~/.codex</code>. Use{' '}
+          <kbd>⌘ ⇧ .</kbd> to show hidden files.
+        </p>
+        <p>
+          On Windows enter <code>%USERPROFILE%\.codex</code>. On Linux use <code>~/.codex</code>.
+        </p>
+        {'showDirectoryPicker' in window && (
+          <button className="text-button" onClick={() => files.current?.click()}>
+            Import a folder once
+          </button>
+        )}
+      </details>
+      <details className="directory-help">
+        <summary>Use the local Rust server</summary>
+        <p>
+          From the{' '}
+          <a
+            href="https://github.com/benjaminRomano/codex-session-viewer#run-locally"
+            target="_blank"
+            rel="noreferrer"
+          >
+            viewer checkout
+          </a>
+          , run <code>npm run build</code> and <code>npm run local -- ~/.codex</code>. Open the
+          launch file it prints in Chrome.
+        </p>
+      </details>
       {sessionLink && (
         <>
           <button
@@ -188,23 +166,14 @@ function OpenDialog({
 }
 
 export default function App() {
+  const [thread, showThread] = useState(false);
+  const picks = useRef<HTMLInputElement>(null);
+  const [native, setNative] = useState(false);
   const [entries, setEntries] = useState<SessionEntry[]>([]);
   const [sessions, setSessions] = useState<ParsedSession[]>([]);
   const [rootId, setRootId] = useState('');
   const [focusId, setFocusId] = useState('');
   const [turnId, setTurnId] = useState('');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [tab, setTab] = useState<'selection' | 'critical' | 'statistics' | 'log'>('selection');
-  const [highlightedId, setHighlightedId] = useState<string>();
-  const [spanFocus, setSpanFocus] = useState<{ spanId: string; nonce: number }>();
-  const [critical, setCritical] = useState(false);
-  const toggleCritical = useCallback(() => {
-    setCritical(!critical);
-    if (!critical) {
-      setTab('critical');
-      setDockCollapsed(false);
-    }
-  }, [critical]);
   const [modal, setModal] = useState(false);
   const [saved, setSaved] = useState<FileSystemDirectoryHandle>();
   const [query, setQuery] = useState('');
@@ -216,7 +185,6 @@ export default function App() {
   const [copyStatus, setCopyStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [demo, setDemo] = useState(false);
-  const [measure, setMeasure] = useState<TimeRange | null>(null);
   const [sidebar, setSidebar] = useState(() => {
     try {
       return localStorage.getItem('codex-viewer:sidebar') !== 'hidden';
@@ -224,8 +192,6 @@ export default function App() {
       return true;
     }
   });
-  const [dockHeight, setDockHeight] = useState(240);
-  const [dockCollapsed, setDockCollapsed] = useState(true);
   const demoCache = useRef<ParsedSession[]>([]);
   const demoFiles = useRef(new Map<string, File>());
   const loadDetail = useCallback<LoadDetail>(
@@ -238,7 +204,6 @@ export default function App() {
     [demo],
   );
   const [help, setHelp] = useState(false);
-  const [detailId, setDetailId] = useState('');
   const scanAbort = useRef<AbortController | null>(null);
   const loadAbort = useRef<AbortController | null>(null);
   const generation = useRef(0);
@@ -275,8 +240,7 @@ export default function App() {
       setSessions([parsed]);
       setRootId(parsed.metadata.id);
       setFocusId(parsed.metadata.id);
-      setSelectedIds([]);
-      setMeasure(null);
+
       const target = requestedLink.turnId;
       if (target && !parsed.turns.some((turn) => turn.id === target)) {
         setError(`Turn ${target} was not found in this session. Showing the whole session.`);
@@ -290,7 +254,7 @@ export default function App() {
 
   const scan = useCallback(
     async (handle?: FileSystemDirectoryHandle, files?: FileList, refresh = false) => {
-      if (requestedLink && !refresh) {
+      if (requestedLink && !refresh && !local) {
         if (handle) await loadLinkedSession(handle);
         else {
           const file = Array.from(files || []).find((file) =>
@@ -310,11 +274,12 @@ export default function App() {
       setDemo(false);
       setError('');
       setEntries([]);
+      if (local) setBusy(true);
       setSessions([]);
       setRootId('');
       setFocusId('');
       setGraph(undefined);
-      setBusy(false);
+      setBusy(!!local);
       const options = {
         signal: controller.signal,
         onProgress: (p: ScanProgress) => {
@@ -325,13 +290,32 @@ export default function App() {
         },
       };
       try {
-        const index = refresh
-          ? await services.store.scan(options)
-          : handle
-            ? await services.store.openDirectory(handle, options)
-            : await services.store.openFiles(Array.from(files!), options);
+        const index =
+          local && !handle && !files
+            ? await services.store.openHost(local, options)
+            : refresh
+              ? await services.store.scan(options)
+              : handle
+                ? await services.store.openDirectory(handle, options)
+                : await services.store.openFiles(Array.from(files!), options);
         if (!controller.signal.aborted) {
+          setNative(index.source === 'local');
           setEntries(index.sessions);
+          if (local && requestedLink && !refresh) {
+            const graph = await services.store.loadGraph(requestedLink.sessionId, {
+              mode: 'lazy',
+              signal: controller.signal,
+            });
+            const session = graph.sessions.get(requestedLink.sessionId);
+            if (!session) throw new Error('Linked session is unavailable in this snapshot.');
+            if (controller.signal.aborted) return;
+            setSessions([session]);
+            setRootId(session.metadata.id);
+            setFocusId(session.metadata.id);
+            if (session.turns.some((t) => t.id === requestedLink?.turnId))
+              setTurnId(requestedLink.turnId ?? '');
+            else if (requestedLink.turnId) setError('Linked turn was not found.');
+          }
           if (handle) setSaved(handle);
           if (index.errors.length)
             setError(
@@ -342,6 +326,8 @@ export default function App() {
         }
       } catch (e) {
         if (!controller.signal.aborted) setError(errorMessage(e));
+      } finally {
+        if (local && !controller.signal.aborted) setBusy(false);
       }
     },
     [loadLinkedSession],
@@ -349,6 +335,12 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    if (local) {
+      void scan();
+      return () => {
+        scanAbort.current?.abort();
+      };
+    }
     void services.store
       .restoreDirectory()
       .then(async (handle) => {
@@ -373,84 +365,16 @@ export default function App() {
     }
   }, [sidebar]);
   useEffect(() => {
-    setHighlightedId(undefined);
-    setSpanFocus(undefined);
     setCopyStatus('');
   }, [rootId, focusId, turnId]);
-  useEffect(() => {
-    if (tab !== 'log') {
-      setHighlightedId(undefined);
-      setSpanFocus(undefined);
-    }
-  }, [tab]);
-  const selected = useMemo(() => {
-    const ids = new Set(selectedIds);
-    return sessions.flatMap((s) => s.spans).filter((s) => ids.has(s.id));
-  }, [sessions, selectedIds]);
   const focused =
     sessions.find((s) => s.metadata.id === focusId) ??
     sessions.find((s) => s.metadata.id === rootId);
   const root = sessions.find((s) => s.metadata.id === rootId);
   const turn = focused?.turns.find((t) => t.id === turnId);
-  const range = useMemo<TimeRange>(
-    () =>
-      turn
-        ? { start: turn.startTime, end: turn.endTime }
-        : { start: focused?.metadata.startTime ?? 0, end: focused?.metadata.endTime ?? 1 },
-    [turn, focused],
-  );
-  const visibleSessions = useMemo(() => {
-    const descendants = new Set([focusId || rootId]);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const s of sessions)
-        if (
-          !descendants.has(s.metadata.id) &&
-          (descendants.has(s.metadata.parentId ?? '') ||
-            sessions.some(
-              (p) => descendants.has(p.metadata.id) && p.metadata.childIds.includes(s.metadata.id),
-            ))
-        ) {
-          descendants.add(s.metadata.id);
-          changed = true;
-        }
-    }
-    return sessions
-      .filter(
-        (s) =>
-          descendants.has(s.metadata.id) &&
-          s.metadata.endTime >= range.start &&
-          s.metadata.startTime <= range.end,
-      )
-      .map((s) => ({
-        ...s,
-        spans: s.spans.filter((span) => span.endTime >= range.start && span.startTime <= range.end),
-        logEntries: s.logEntries?.filter(
-          (entry) => entry.timestamp >= range.start && entry.timestamp <= range.end,
-        ),
-      }));
-  }, [sessions, focusId, rootId, range]);
-  const {
-    flows,
-    path,
-    statistics,
-    error: analysisError,
-    dismissError: dismissAnalysisError,
-  } = useEngineAnalysis(visibleSessions, focusId || rootId, range);
-  const detail = selected.find((s) => s.id === detailId) ?? selected[0];
-
-  function selectSpans(ids: string[]) {
-    setSelectedIds(ids);
-    setDockCollapsed(ids.length === 0);
-  }
   function focusSession(id: string) {
     setFocusId(id);
     setTurnId('');
-    selectSpans([]);
-    setMeasure(null);
-    setHighlightedId(undefined);
-    setSpanFocus(undefined);
   }
   function backToSessions() {
     loadAbort.current?.abort();
@@ -458,36 +382,11 @@ export default function App() {
     setRootId('');
     setFocusId('');
     setSessions([]);
-    selectSpans([]);
+
     setTurnId('');
     setGraph(undefined);
     setBusy(false);
     setError('');
-    setMeasure(null);
-  }
-  function selectTurn(turn: Turn | undefined) {
-    setTurnId(turn?.id || '');
-    setMeasure(null);
-    setTab('selection');
-    const span = focused?.spans.find((s) => s.track === 'turns' && s.turnId === turn?.id);
-    selectSpans(span ? [span.id] : []);
-  }
-  function boundedDockHeight(height: number) {
-    return Math.max(100, Math.min(window.innerHeight - 180, height));
-  }
-  function resizeDock(event: React.PointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const y = event.clientY;
-    const height = dockCollapsed ? 240 : dockHeight;
-    setDockCollapsed(false);
-    const move = (e: PointerEvent) => setDockHeight(boundedDockHeight(height + y - e.clientY));
-    const end = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', end);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', end, { once: true });
   }
   function updateGraph(next: SessionGraph) {
     setGraph(next);
@@ -501,8 +400,8 @@ export default function App() {
       );
     }
   }
-  async function selectSession(id: string) {
-    if (demo) {
+  async function selectSession(id: string, fromFiles = false) {
+    if (demo && !fromFiles) {
       const ids = new Set([id]);
       for (let previous = 0; previous !== ids.size;) {
         previous = ids.size;
@@ -626,18 +525,92 @@ export default function App() {
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  async function importFiles(input: FileList) {
+    const files = Array.from(input).filter(
+      (file) => /[.]jsonl$/i.test(file.name) && file.name !== 'session_index.jsonl',
+    );
+    if (!files.length) {
+      setModal(false);
+      setError('Choose one or more Codex .jsonl files.');
+      return;
+    }
+    if (requestedLink && files.length === 1) {
+      await loadLinkedSession(undefined, files[0]);
+      return;
+    }
+    scanAbort.current?.abort();
+    loadAbort.current?.abort();
+    generation.current++;
+    const controller = new AbortController();
+    scanAbort.current = controller;
+    setModal(false);
+    setDemo(false);
+    setNative(false);
+    setQuery('');
+    setArchive('all');
+    setBusy(true);
+    setEntries([]);
+    setSessions([]);
+    setRootId('');
+    setFocusId('');
+    setGraph(undefined);
+    setError('');
+    setProgress(undefined);
+    try {
+      const index = await services.store.openFiles(files, {
+        signal: controller.signal,
+        onProgress: (p) => {
+          if (!controller.signal.aborted) setProgress(p);
+        },
+      });
+      if (controller.signal.aborted) return;
+      setEntries(index.sessions);
+      const children = new Set(index.sessions.flatMap((e) => e.childIds));
+      const parents = new Set(index.sessions.map((e) => e.id));
+      const roots = index.sessions.filter(
+        (e) => !children.has(e.id) && !(e.parentId && parents.has(e.parentId)),
+      );
+      if (roots.length === 1) await selectSession(roots[0].id, true);
+      else setSidebar(true);
+      if (!controller.signal.aborted && index.errors.length)
+        setError(index.errors.length + ' files could not be read as Codex rollouts.');
+    } catch (e) {
+      if (!controller.signal.aborted) setError(errorMessage(e));
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
   const scanning = progress && progress.phase !== 'complete' && !scanAbort.current?.signal.aborted;
-  const focusSpan = (span: Span) => {
-    selectSpans([span.id]);
-    setDetailId(span.id);
-    setSpanFocus((previous) => ({ spanId: span.id, nonce: (previous?.nonce ?? 0) + 1 }));
-  };
-  const criticalDetail =
-    detail && path.segments.some((segment) => segment.span.id === detail.id) ? detail : undefined;
   const rootTitle =
     entries.find((s) => s.id === rootId)?.title || root?.metadata.title || 'Session viewer';
   return (
-    <div className="application">
+    <div
+      className="application"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          void importFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      <input
+        type="file"
+        hidden
+        multiple
+        accept=".jsonl"
+        aria-label="Import session files"
+        ref={picks}
+        onChange={(e) => {
+          if (e.target.files?.length) void importFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
       <header className="app-header">
         <button
           className="brand"
@@ -647,7 +620,7 @@ export default function App() {
         >
           <Activity size={23} />
           <strong>Codex</strong>
-          <span>Session viewer</span>
+          <span>Session Viewer</span>
           <Menu size={17} style={{ marginLeft: 8 }} />
         </button>
         <div className="header-title">
@@ -659,6 +632,9 @@ export default function App() {
           )}
         </div>
         <div className="header-actions">
+          {native && local && !demo && (
+            <Graders host={local} sessions={entries} onOpen={(id) => void selectSession(id)} />
+          )}
           {demo && <span className="demo-label">Example trace</span>}
           {!!focused && !demo && (
             <button
@@ -686,9 +662,18 @@ export default function App() {
           >
             <Keyboard size={18} />
           </button>
-          <button onClick={() => setModal(true)}>
-            <FolderOpen size={16} /> Open folder
-          </button>
+          <button onClick={() => picks.current?.click()}>Open files</button>
+          {local ? (
+            <button onClick={() => void scan(undefined, undefined, true)}>
+              <FolderOpen size={16} />
+              {native ? 'Local server · Refresh' : 'Local server'}
+            </button>
+          ) : (
+            <button onClick={() => setModal(true)}>
+              <FolderOpen size={16} />
+              Open folder
+            </button>
+          )}
         </div>
       </header>
       <div className="workspace">
@@ -711,7 +696,7 @@ export default function App() {
             onSelect={(id) => void selectSession(id)}
             onBack={backToSessions}
             onFocus={focusSession}
-            onTurn={selectTurn}
+            onTurn={(t) => setTurnId(t?.id ?? '')}
             busy={busy}
             scanning={!!scanning}
             demo={demo}
@@ -720,10 +705,10 @@ export default function App() {
           />
         )}
         <main className="main-panel">
-          {(error || analysisError) && (
+          {error && (
             <div className="error-banner" role="alert">
-              {error || analysisError}
-              {isEngineError(error || analysisError) && (
+              {error}
+              {isEngineError(error) && (
                 <button onClick={() => window.location.reload()}>Reload viewer</button>
               )}
               <button
@@ -731,7 +716,6 @@ export default function App() {
                 aria-label="Dismiss error"
                 onClick={() => {
                   setError('');
-                  dismissAnalysisError();
                 }}
               >
                 <X size={14} />
@@ -762,332 +746,38 @@ export default function App() {
             </div>
           )}
           {focused ? (
-            <>
-              <div className="trace-heading">
-                <div className="breadcrumbs">
-                  {focusId !== rootId && (
-                    <button
-                      className="icon-button"
-                      aria-label="Back to main session"
-                      onClick={() => focusSession(rootId)}
-                    >
-                      <ArrowLeft size={15} />
-                    </button>
-                  )}
-                  <span>
-                    {focusId === rootId ? 'Session' : focused.metadata.agentName || 'Agent'}
-                  </span>
-                  <ChevronRight size={13} />
-                  <strong>{turn ? `Turn ${focused.turns.indexOf(turn) + 1}` : 'All turns'}</strong>
-                  <span className="trace-time">{formatDuration(range.end - range.start)}</span>
-                </div>
-                <div className="trace-info">
-                  {busy && <LoaderCircle size={13} className="spin" />}
-                  {graph?.loading ? `${graph.loading} agents loading · ` : ''}
-                  {visibleSessions.length} agent{visibleSessions.length !== 1 ? 's' : ''}
-                  {graph?.missing.length ? (
-                    <span className="missing"> · {graph.missing.length} missing</span>
-                  ) : (
-                    ''
-                  )}
-                  <button
-                    className={critical ? 'active' : ''}
-                    aria-pressed={critical}
-                    title="Toggle critical path (C)"
-                    onClick={toggleCritical}
-                  >
-                    <span className="critical-line" />
-                    Critical path
-                  </button>
-                </div>
-              </div>
-              <Timeline
-                onToggleCritical={toggleCritical}
-                highlightedId={highlightedId}
-                focusRequest={spanFocus}
-                sessions={visibleSessions}
-                range={range}
-                selectedIds={selectedIds}
-                onSelectionChange={(ids) => {
-                  selectSpans(ids);
-                  setTab('selection');
-                }}
-                flows={flows}
-                onInspectSession={focusSession}
-                onMeasureChange={setMeasure}
-                measurement={measure}
-                criticalSegments={
-                  critical
-                    ? path.segments.map((s) => ({ spanId: s.span.id, start: s.start, end: s.end }))
-                    : []
-                }
-              />
-              <section
-                className={`details-panel ${dockCollapsed ? 'collapsed' : ''}`}
-                style={{ height: dockCollapsed ? 31 : dockHeight }}
-              >
-                <div
-                  className="dock-resize"
-                  role="separator"
-                  aria-label="Resize details panel"
-                  aria-orientation="horizontal"
-                  tabIndex={0}
-                  onPointerDown={resizeDock}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setDockCollapsed(false);
-                      setDockHeight((h) =>
-                        boundedDockHeight(
-                          (dockCollapsed ? 240 : h) + (e.key === 'ArrowUp' ? 20 : -20),
-                        ),
-                      );
-                    }
-                  }}
-                />
-                <div className="details-tabs">
-                  <button
-                    className={tab === 'selection' ? 'active' : ''}
-                    onClick={() => {
-                      setTab('selection');
-                      setDockCollapsed(selectedIds.length === 0);
-                    }}
-                  >
-                    Selection{selected.length ? ` (${selected.length})` : ''}
-                  </button>
-                  <button
-                    className={tab === 'critical' ? 'active' : ''}
-                    onClick={() => {
-                      setTab('critical');
-                      setDockCollapsed(false);
-                    }}
-                  >
-                    Critical path
-                  </button>
-                  <button
-                    className={tab === 'statistics' ? 'active' : ''}
-                    onClick={() => {
-                      setTab('statistics');
-                      setDockCollapsed(false);
-                    }}
-                  >
-                    Statistics
-                  </button>
-                  <button
-                    className={tab === 'log' ? 'active' : ''}
-                    onClick={() => {
-                      setTab('log');
-                      setDockCollapsed(false);
-                    }}
-                  >
-                    Session Log
-                  </button>
-                  <button
-                    className="dock-toggle"
-                    aria-label={dockCollapsed ? 'Expand details panel' : 'Collapse details panel'}
-                    onClick={() => setDockCollapsed(!dockCollapsed)}
-                  >
-                    {dockCollapsed ? '▴' : '▾'}
-                  </button>
-                  {measure && (
-                    <span className="measurement">
-                      Measurement {formatDuration(measure.end - measure.start)}
-                      <button
-                        className="icon-button"
-                        aria-label="Clear measurement"
-                        onClick={() => setMeasure(null)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </span>
-                  )}
-                </div>
-                <div className="details-content">
-                  {tab === 'log' && (
-                    <SessionLog
-                      scopeKey={`${focusId || rootId}:${turnId}`}
-                      sessions={visibleSessions}
-                      load={loadDetail}
-                      onHover={(id) => setHighlightedId(id ?? undefined)}
-                      onFocus={focusSpan}
-                    />
-                  )}
-                  {tab === 'selection' &&
-                    (!selected.length ? (
-                      <div className="selection-empty">
-                        <span>Select a slice to inspect its timing and contents.</span>
-                        <small>
-                          Shift + click to select multiple · Drag across tracks to select an area ·
-                          M to measure
-                        </small>
-                      </div>
-                    ) : (
-                      <div className="selection-layout">
-                        <div className="table-scroll">
-                          <div className="selection-summary">
-                            {selected.length} slices
-                            <span>
-                              {formatDuration(
-                                selected.reduce((n, s) => n + s.endTime - s.startTime, 0),
-                              )}{' '}
-                              summed duration
-                            </span>
-                          </div>
-                          <table>
-                            <thead>
-                              <tr>
-                                <th>Slice</th>
-                                <th>Track</th>
-                                <th>Duration</th>
-                                <th>Status</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {selected.map((s) => (
-                                <tr
-                                  key={s.id}
-                                  className={detail?.id === s.id ? 'selected' : ''}
-                                  onClick={() => setDetailId(s.id)}
-                                >
-                                  <td>{s.name}</td>
-                                  <td>{TRACK_LABELS[s.track]}</td>
-                                  <td>{formatDuration(s.endTime - s.startTime)}</td>
-                                  <td>{s.status}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                        {detail && (
-                          <SpanDetails
-                            key={detail.id}
-                            span={detail}
-                            session={sessions.find((s) => s.metadata.id === detail.sessionId)}
-                            load={loadDetail}
-                          />
-                        )}
-                      </div>
-                    ))}
-                  {tab === 'critical' && (
-                    <div className="critical-panel">
-                      <div className="analysis-note">
-                        Blocking path · {formatDuration(path.total)} · {path.segments.length}{' '}
-                        operations
-                      </div>
-                      <div className="critical-content">
-                        <div className="table-scroll">
-                          <table>
-                            <thead>
-                              <tr>
-                                <th>#</th>
-                                <th>Operation</th>
-                                <th>Agent</th>
-                                <th>Path duration</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {path.segments.map((s, i) => (
-                                <tr
-                                  key={`${s.span.id}-${i}`}
-                                  className={criticalDetail?.id === s.span.id ? 'selected' : ''}
-                                  aria-selected={criticalDetail?.id === s.span.id}
-                                  tabIndex={0}
-                                  onClick={() => focusSpan(s.span)}
-                                  onKeyDown={(event) => {
-                                    if (event.key === 'Enter' || event.key === ' ') {
-                                      event.preventDefault();
-                                      focusSpan(s.span);
-                                    }
-                                  }}
-                                >
-                                  <td>{i + 1}</td>
-                                  <td>
-                                    <span className="critical-dot" />
-                                    {s.span.name}
-                                  </td>
-                                  <td>
-                                    {sessions.find((x) => x.metadata.id === s.span.sessionId)
-                                      ?.metadata.agentName || s.span.sessionId.slice(0, 8)}
-                                  </td>
-                                  <td>{formatDuration(s.duration)}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                        {criticalDetail ? (
-                          <SpanDetails
-                            key={criticalDetail.id}
-                            span={criticalDetail}
-                            session={sessions.find(
-                              (session) => session.metadata.id === criticalDetail.sessionId,
-                            )}
-                            load={loadDetail}
-                          />
-                        ) : (
-                          <div className="critical-empty">
-                            Select an operation to inspect its details.
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  {tab === 'statistics' && (
-                    <div className="table-scroll">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Operation</th>
-                            <th>Track</th>
-                            <th>Count</th>
-                            <th>Total</th>
-                            <th>Average</th>
-                            <th>Longest</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {statistics.map((s) => (
-                            <tr key={`${s.track}:${s.name}`}>
-                              <td>{s.name}</td>
-                              <td>
-                                {TRACK_LABELS[s.track as keyof typeof TRACK_LABELS] || s.track}
-                              </td>
-                              <td>{s.count}</td>
-                              <td>{formatDuration(s.total)}</td>
-                              <td>{formatDuration(s.total / s.count)}</td>
-                              <td>{formatDuration(s.max)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              </section>
-            </>
+            <Workspace
+              key={focused.metadata.id + ':' + turnId}
+              sessions={sessions}
+              thread={thread}
+              showThread={showThread}
+              focus={focused}
+              root={rootId}
+              turn={turn}
+              loading={busy}
+              missing={graph?.missing.length ?? 0}
+              load={loadDetail}
+              inspect={focusSession}
+            />
           ) : !rootId && entries.length > 0 ? (
-            <div className="empty-trace" />
+            <div className="empty-trace">Select a session to view its timeline.</div>
           ) : (
             <div className="empty-workspace">
-              <div className="trace-placeholder">
-                <div />
-                <div />
-                <div />
-                <div />
-              </div>
               <h1>
                 {busy
                   ? 'Loading session…'
                   : scanning
                     ? 'Your sessions are appearing in the sidebar'
-                    : 'Explore your agent’s execution'}
+                    : local
+                      ? 'No rollouts found'
+                      : 'Select a session source'}
               </h1>
               <p>
                 {scanning
                   ? 'You can open a session while the remaining files are indexed.'
                   : 'Follow turns, tools, and sub-agents on one timeline.'}
               </p>
-              {!busy && !scanning && (
+              {!busy && !scanning && !local && (
                 <div>
                   <button className="primary" onClick={() => setModal(true)}>
                     <FolderOpen size={16} /> Open .codex folder
@@ -1140,6 +830,7 @@ export default function App() {
           onClose={() => setModal(false)}
           onOpen={() => void openDirectory()}
           onFiles={(files) => void scan(undefined, files)}
+          onImport={() => picks.current?.click()}
           onDemo={() => void loadDemo()}
           sessionLink={requestedLink}
           onFile={(file) => void loadLinkedSession(undefined, file)}

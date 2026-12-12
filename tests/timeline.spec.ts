@@ -16,6 +16,7 @@ async function openExample(page: Page) {
 
 async function geometry(page: Page) {
   const element = page.getByTestId('timeline-canvas');
+  await expect.poll(() => element.evaluate((c) => c.style.height)).not.toBe('');
   const canvas = await element.boundingBox();
   if (!canvas) throw new Error('Timeline canvas is not visible');
   const label = Number(await element.getAttribute('data-label-width'));
@@ -49,17 +50,26 @@ test('canvas multiselection, highlighted code, area selection, and measurement',
   page.on('pageerror', (error) => errors.push(error.message));
   await openExample(page);
   const box = await geometry(page);
-  const code = box.at(22, 5);
+  const code = box.at(22, 3);
   await page.mouse.click(code.x, code.y);
   await expect(page.locator('.details-tabs')).toContainText('Selection (1)');
   await expect(page.locator('.span-detail-title')).toContainText('functions.exec');
   await expect(page.locator('.code-block')).toContainText('Promise.all');
   await expect(page.locator('.code-block .hljs-keyword').first()).toBeVisible();
-  const shell = box.at(2, 3);
+  await expect(page.locator('.cell-actions button')).toHaveCount(2);
+  const shell = box.at(2, 4);
   await page.keyboard.down('Shift');
   await page.mouse.click(shell.x, shell.y);
   await page.keyboard.up('Shift');
   await expect(page.locator('.details-tabs')).toContainText('Selection (2)');
+  await page.locator('.selection-summary').getByText('Messages').click();
+  await expect(page.locator('.selection-group .session-log')).toHaveAttribute(
+    'data-entry-count',
+    '4',
+  );
+  await page.locator('.selection-summary').getByText('Summary').click();
+  await expect(page.locator('.selection-group tbody')).toContainText('exec_command');
+  await page.locator('.selection-summary').getByText('Spans').click();
   await page.keyboard.press('m');
   await expect(page.getByTestId('timeline-canvas')).toHaveAttribute('data-measure-start');
   await expect(page.locator('.measurement')).toContainText('24.50 s');
@@ -123,7 +133,7 @@ test('F centers the selection at 80% width and hover shows only duration and nam
 }) => {
   await openExample(page);
   const box = await geometry(page);
-  const code = box.at(22, 5);
+  const code = box.at(22, 3);
   await page.mouse.move(code.x, code.y);
   await expect(page.getByRole('tooltip')).toHaveText('8.00 s functions.exec');
   await expect(page.getByRole('tooltip')).not.toContainText('complete');
@@ -271,7 +281,7 @@ test('selected instant operations have a visible outline and retain their failur
   );
   await openExample(page);
   const box = await geometry(page);
-  const shell = box.at(1.5, 3);
+  const shell = box.at(1.5, 4);
   await page.mouse.click(shell.x, shell.y);
   await expect(page.locator('.span-detail-title')).toContainText('error');
   const colors = await page.getByTestId('timeline-canvas').evaluate(
@@ -300,7 +310,7 @@ test('selected instant operations have a visible outline and retain their failur
       }
       return { red, white, selectionWidth: (selectionRight - selectionLeft + 1) / scale };
     },
-    { right: box.label + (1.5 / 108) * box.plot + 1, y: box.group + 3 * box.lane + box.lane / 2 },
+    { right: box.label + (1.5 / 108) * box.plot + 1, y: box.group + 4 * box.lane + box.lane / 2 },
   );
   expect(colors.red).toBeGreaterThan(10);
   expect(colors.white).toBeGreaterThan(2);
@@ -370,11 +380,11 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
     .poll(() =>
       page.evaluate(() =>
         (window as unknown as { timelineLabels: string[] }).timelineLabels.filter((label) =>
-          label.startsWith('Shell / terminal'),
+          label.startsWith('Commands'),
         ),
       ),
     )
-    .toEqual(['Shell / terminal']);
+    .toEqual(['Commands']);
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -383,7 +393,7 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
         return labels.slice(turns, turns + 3);
       }),
     )
-    .toEqual(['Agent turns', 'Messages', 'Inference']);
+    .toEqual(['Agent turns', 'User input', 'Unattributed']);
   const before = await canvas.boundingBox();
   await page.locator('.timeline-viewport').evaluate((element) => {
     element.scrollTop = 20000;
@@ -396,6 +406,8 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
   await expect
     .poll(async () => (await canvas.boundingBox())?.width ?? 0)
     .toBeLessThan(before!.width);
+  // CSS width follows layout before ResizeObserver resizes the bitmap.
+  await expect.poll(async () => (await canvas.boundingBox())?.height ?? Infinity).toBeLessThan(760);
   const dimensions = await canvas.evaluate((element) => ({
     cssHeight: element.getBoundingClientRect().height,
     bitmapHeight: (element as HTMLCanvasElement).height,
@@ -432,4 +444,53 @@ test('focused canvas supports keyboard selection without a duplicate span list',
   await page.keyboard.press('Home');
   await expect(page.locator('.details-panel')).not.toHaveClass(/collapsed/);
   await expect(page.locator('.details-tabs')).toContainText('Selection (1)');
+});
+
+test('drop a related collection then read one agent and reopen a single renamed rollout', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const data = await Promise.all(
+    ['review', 'timeline', 'parser', 'root'].map((name) =>
+      readFile(path.join('public/demo', 'demo-' + name + '.jsonl'), 'utf8'),
+    ),
+  );
+  const transfer = await page.evaluateHandle((rows) => {
+    const drag = new DataTransfer();
+    rows.forEach((row, i) => drag.items.add(new File([row], 'shared-' + i + '.jsonl')));
+    return drag;
+  }, data);
+  await page.getByRole('dialog').dispatchEvent('drop', { dataTransfer: transfer });
+  await expect(page.getByTestId('timeline-canvas')).toHaveAttribute('data-agent-count', '4');
+  await page.getByRole('button', { name: 'Thread', exact: true }).click();
+  await expect(page.locator('.thread-view')).toContainText('Build a session trace viewer');
+  await page.locator('.agent-scope-row').filter({ hasText: 'Review' }).click();
+  await expect(page.locator('.thread-view')).toContainText('Verify the implementation');
+  await expect(page.locator('.thread-view')).toContainText('Plan the synthetic review.');
+  await expect(page.locator('.thread-view')).not.toContainText('summary_text');
+  await expect(page.locator('.thread-view')).not.toContainText('Build a session trace viewer');
+  await page.screenshot({ path: 'output/playwright/agent-thread.png' });
+  await page.locator('.thread-view .session-log-focus').first().click();
+  await expect(page.locator('.span-detail-title')).toBeVisible();
+  await page.locator('input[aria-label="Import session files"]').setInputFiles({
+    name: 'shared.jsonl',
+    mimeType: 'application/json',
+    buffer: Buffer.from(data[0]),
+  });
+  await expect(page.locator('.agent-scope-row')).toHaveCount(0);
+  await expect(page.getByTestId('timeline-canvas')).toHaveAttribute('data-agent-count', '1');
+});
+
+test('turn timing and response usage remain independent evidence', async ({ page }) => {
+  await openExample(page);
+  await page.locator('.agent-scope-row').filter({ hasText: 'Review' }).click();
+  await page.getByRole('button', { name: 'Turn', exact: true }).click();
+  await expect(page.locator('.span-detail')).toContainText('329 ms from turn start');
+  const box = await geometry(page);
+  await page.mouse.click(
+    box.x + box.label + (box.plot * 1.42) / 16,
+    box.y + box.group + box.lane * 4.5,
+  );
+  await expect(page.locator('.span-detail')).toContainText('example-review');
+  await expect(page.locator('.span-detail')).toContainText('request timing unavailable');
 });

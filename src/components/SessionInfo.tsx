@@ -88,6 +88,18 @@ export function SessionInfo({
       <dl className="session-info-fields">
         <dt>Model</dt>
         <dd>{metadata.model}</dd>
+        {metadata.cliVersion && (
+          <>
+            <dt>Codex</dt>
+            <dd>{metadata.cliVersion}</dd>
+          </>
+        )}
+        {metadata.historyMode && (
+          <>
+            <dt>History</dt>
+            <dd>{metadata.historyMode}</dd>
+          </>
+        )}
         <dt>Parser</dt>
         <dd>{PARSER_VERSION}</dd>
         <dt>Source</dt>

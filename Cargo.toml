@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/session-parser"]
+members = ["crates/session-parser", "crates/viewer-host"]
 resolver = "2"
 
 [workspace.lints.rust]

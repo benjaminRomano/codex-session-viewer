@@ -1,0 +1,98 @@
+.graders {
+  width: min(740px, 94vw);
+  max-height: 88vh;
+  border: 1px solid #b9c3cc;
+  border-radius: 6px;
+  padding: 16px;
+  color: #293744;
+  box-shadow: 0 12px 56px #17253330;
+}
+.graders::backdrop {
+  background: #15283855;
+}
+.graders[open],
+.graders form,
+.graders form label {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.graders form label {
+  gap: 5px;
+  font-weight: 500;
+}
+.graders p {
+  margin: 0;
+  color: #526272;
+  line-height: 1.45;
+}
+.graders [role='alert'],
+.graders strong[data-low='true'] {
+  color: #ad3328;
+}
+.graders small {
+  color: #627080;
+  font-size: 12px;
+}
+.graders input:not([type='checkbox']),
+.graders select,
+.graders textarea {
+  font: inherit;
+  font-weight: 400;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #bdc7d0;
+  border-radius: 3px;
+  background: white;
+  color: inherit;
+  flex: 1;
+}
+.graders textarea {
+  resize: vertical;
+  flex: auto;
+}
+.grader-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.grader-line small {
+  margin-right: auto;
+}
+.grader-line strong {
+  font-size: 15px;
+}
+.grader-line label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.grader-summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 7em;
+}
+.grader-list {
+  overflow: auto;
+  border-block: 1px solid #dfe4ea;
+  min-height: 42px;
+}
+.grader-list > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 60px;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  border-bottom: 1px solid #eef1f4;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.grader-list .text-button {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  padding-left: 2px;
+}

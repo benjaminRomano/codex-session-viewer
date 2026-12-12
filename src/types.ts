@@ -1,11 +1,13 @@
 export const TRACKS = [
   'turns',
   'messages',
+  'gap',
   'inference',
+  'usage',
+  'code',
   'shell',
   'files',
   'skills',
-  'code',
   'agent_dispatch',
   'agent_wait',
   'agent_messages',
@@ -13,24 +15,32 @@ export const TRACKS = [
   'web',
   'approval',
   'context',
+  'commentary',
+  'assistant',
+  'final',
   'system',
 ] as const;
 export type TrackKind = (typeof TRACKS)[number];
 export const TRACK_LABELS: Record<TrackKind, string> = {
   turns: 'Agent turns',
-  inference: 'Inference',
-  shell: 'Shell / terminal',
+  inference: 'Reasoning',
+  usage: 'Response usage',
+  gap: 'Unattributed',
+  shell: 'Commands',
   files: 'Files / patches',
   skills: 'Skill reads',
-  code: 'Code mode',
+  code: 'Code cells',
   agent_dispatch: 'Agent dispatch',
   agent_wait: 'Agent wait',
   agent_messages: 'Agent communication',
-  tools: 'Tools / MCP',
+  tools: 'Tool calls',
   web: 'Web / media',
   approval: 'Approvals / input',
   context: 'Context',
-  messages: 'Messages',
+  messages: 'User input',
+  commentary: 'Commentary',
+  assistant: 'Assistant',
+  final: 'Final answer',
   system: 'System',
 };
 export interface SessionMetadata {
@@ -38,6 +48,8 @@ export interface SessionMetadata {
   title: string;
   model: string;
   cwd: string;
+  cliVersion?: string;
+  historyMode?: string;
   startTime: number;
   endTime: number;
   turnCount: number;
@@ -59,6 +71,9 @@ export interface SessionEntry extends SessionMetadata {
   archived: boolean;
 }
 export interface Turn {
+  firstTokenMs?: number;
+  durationMs?: number;
+  terminalLine?: number;
   id: string;
   index: number;
   title: string;
@@ -70,6 +85,17 @@ export interface Turn {
   sourceLine?: number;
 }
 export interface Span {
+  cellWindow?: string;
+  timingLine?: number;
+  elapsedMs?: number;
+  usage?: {
+    response: string;
+    model?: string;
+    input?: number;
+    cached?: number;
+    output?: number;
+    reasoning?: number;
+  };
   id: string;
   sessionId: string;
   turnId?: string;

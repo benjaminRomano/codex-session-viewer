@@ -1,0 +1,383 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
+import type { LocalHost } from '../lib/local-host';
+import type { SessionEntry } from '../types';
+import './graders.css';
+
+interface Props {
+  host: LocalHost;
+  sessions: SessionEntry[];
+  onOpen: (id: string) => void;
+}
+interface Grader {
+  id?: number;
+  version?: number;
+  name: string;
+  kind: 'literal' | 'prompt';
+  prompt: string;
+}
+interface Library {
+  bridge: boolean;
+  graders: Grader[];
+  scores: { id: number; key: number; score: number; graded: number }[];
+}
+const blank: Grader = { name: '', kind: 'literal', prompt: '' };
+const pageSize = 40;
+export function Graders(props: Props) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Graders
+      </button>
+      {open && createPortal(<Panel {...props} close={() => setOpen(false)} />, document.body)}
+    </>
+  );
+}
+
+function Panel({ host, sessions, onOpen, close }: Props & { close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const stopped = useRef(false);
+  const [library, setLibrary] = useState<Library>();
+  const [selected, setSelected] = useState<number>();
+  const [edit, setEdit] = useState<Grader>();
+  const [query, setQuery] = useState('');
+  const [low, setLow] = useState(false);
+  const [page, setPage] = useState(0);
+  const [progress, setProgress] = useState('');
+  const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    let active = true;
+    void host
+      .grader<Library>('list')
+      .then((data) => {
+        if (!active) return;
+        setLibrary(data);
+        setSelected(data.graders[0]?.id);
+        if (!data.graders.length) setEdit(blank);
+      })
+      .catch(() => {
+        if (active)
+          setError(
+            'Cannot open the local grader database. Check the private data folder and refresh sessions.',
+          );
+      });
+    return () => {
+      active = false;
+      stopped.current = true;
+      el.close();
+    };
+  }, [host]);
+
+  const current = library?.graders.find((g) => g.id === selected);
+  const scores = new Map(library?.scores.filter((r) => r.id === selected).map((r) => [r.key, r]));
+  const rows = sessions
+    .flatMap((entry) => {
+      const key = host.catalogKey(entry.path);
+      if (key === undefined) return [];
+      const result = scores.get(key);
+      if (low && (!result || result.score > 2)) return [];
+      const title = entry.title || entry.agentName || entry.id;
+      if (!title.toLowerCase().includes(query.trim().toLowerCase())) return [];
+      return [{ entry, title, result }];
+    })
+    .sort(
+      (a, b) =>
+        (a.result?.score ?? 6) - (b.result?.score ?? 6) || b.entry.startTime - a.entry.startTime,
+    );
+  const pending = rows.filter((r) => !r.result);
+  const unavailable = current?.kind === 'prompt' && !library?.bridge;
+  const busy = !!progress;
+  const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
+  const start = Math.min(page, last) * pageSize;
+
+  async function write(action: 'save' | 'delete', grader: Grader) {
+    setProgress('Saving…');
+    setError('');
+    try {
+      const { id } = await host.grader<{ id: number }>(action, grader);
+      const data = await host.grader<Library>('list');
+      setLibrary(data);
+      setSelected(action === 'save' ? id : data.graders[0]?.id);
+      setEdit(data.graders.length ? undefined : blank);
+      setDeleting(false);
+      setPage(0);
+      setLow(false);
+    } catch {
+      setError('Could not save. Reopen Graders to check for changes or shorten the prompt.');
+    } finally {
+      setProgress('');
+    }
+  }
+  async function run(batch: typeof rows) {
+    if (!current || !batch.length) return;
+    stopped.current = false;
+    setError('');
+    let failures = 0;
+    for (const [i, row] of batch.entries()) {
+      if (stopped.current) break;
+      setProgress(`Grading ${i + 1} / ${batch.length}`);
+      try {
+        const key = host.catalogKey(row.entry.path)!;
+        const { score } = await host.grader<{ score: number }>(
+          'run',
+          { id: current.id, version: current.version },
+          row.entry.path,
+        );
+        setLibrary(
+          (previous) =>
+            previous && {
+              ...previous,
+              scores: [
+                ...previous.scores,
+                { id: current.id!, key, score, graded: Date.now() / 1000 },
+              ],
+            },
+        );
+      } catch {
+        failures++;
+        if (current.kind === 'prompt') break;
+      }
+    }
+    if (failures)
+      setError(
+        `${failures} failed. Refresh changed files or check the local adapter. Incomplete records cannot be graded.`,
+      );
+    setProgress('');
+  }
+  return (
+    <dialog ref={dialog} className="graders" aria-label="Session graders" onCancel={close}>
+      <div className="grader-line">
+        <strong>Session graders</strong>
+        <small>Local experiment</small>
+        <button aria-label="Close graders" className="icon-button" onClick={close}>
+          <X size={16} />
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {library &&
+        (edit ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void write('save', edit);
+            }}
+          >
+            <label>
+              Name
+              <input
+                required
+                maxLength={120}
+                value={edit.name}
+                onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+                placeholder="Repeated emulator calls"
+              />
+            </label>
+            <label>
+              Method
+              <select
+                value={edit.kind}
+                onChange={(e) => setEdit({ ...edit, kind: e.target.value as Grader['kind'] })}
+              >
+                <option value="literal">Local tool pattern</option>
+                <option value="prompt">Prompt via local adapter</option>
+              </select>
+            </label>
+            <label>
+              {edit.kind === 'literal' ? 'Text to match' : 'Grading prompt'}
+              <textarea
+                required
+                maxLength={3000}
+                rows={edit.kind === 'literal' ? 2 : 5}
+                value={edit.prompt}
+                onChange={(e) => setEdit({ ...edit, prompt: e.target.value })}
+                placeholder={
+                  edit.kind === 'literal'
+                    ? 'adb shell'
+                    : 'Score from 1 (poor) to 5 (excellent). Describe your criteria…'
+                }
+              />
+            </label>
+            <p>
+              {edit.kind === 'literal'
+                ? 'Each matching tool call costs one point, down to 1/5. Matches ignore case and check tool names, code and argument previews.'
+                : 'The local adapter receives the rubric, turn count and tool names, tracks, statuses and line numbers. Only run with an adapter you trust.'}
+            </p>
+            {edit.id && <p>Saving clears previous scores for this grader.</p>}
+            <div className="grader-line">
+              <button
+                type="submit"
+                className="primary"
+                disabled={busy || !edit.name.trim() || !edit.prompt.trim()}
+              >
+                Save grader
+              </button>
+              {current && (
+                <button type="button" disabled={busy} onClick={() => setEdit(undefined)}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+        ) : (
+          current && (
+            <>
+              <div className="grader-line">
+                <select
+                  aria-label="Grader"
+                  disabled={busy}
+                  value={selected}
+                  onChange={(e) => {
+                    setSelected(Number(e.target.value));
+                    setDeleting(false);
+                    setPage(0);
+                    setError('');
+                  }}
+                >
+                  {library.graders.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setEdit(blank);
+                    setDeleting(false);
+                  }}
+                >
+                  New
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setEdit(current);
+                    setDeleting(false);
+                  }}
+                >
+                  Edit
+                </button>
+                <button disabled={busy} onClick={() => setDeleting(!deleting)}>
+                  {deleting ? 'Cancel' : 'Delete'}
+                </button>
+                {deleting && (
+                  <button disabled={busy} onClick={() => void write('delete', current)}>
+                    Delete grader and scores
+                  </button>
+                )}
+              </div>
+              <p className="grader-summary">
+                {current.kind === 'literal'
+                  ? '5 minus matching calls, minimum 1'
+                  : 'Prompt · local adapter'}{' '}
+                · {current.prompt}
+              </p>
+              {unavailable && (
+                <p role="status">
+                  Prompt grading requires a local decisions adapter. Configure VIEWER_GRADER_SOCKET
+                  to enable it.
+                </p>
+              )}
+              <div className="grader-line">
+                <input
+                  type="search"
+                  placeholder="Filter threads and agents"
+                  aria-label="Filter graded sessions"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPage(0);
+                  }}
+                />
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={low}
+                    onChange={(e) => {
+                      setLow(e.target.checked);
+                      setPage(0);
+                    }}
+                  />{' '}
+                  Scores 1–2
+                </label>
+                {busy ? (
+                  <>
+                    <span role="status">{progress}</span>
+                    <button
+                      onClick={() => {
+                        stopped.current = true;
+                      }}
+                    >
+                      Stop after current
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="primary"
+                    disabled={unavailable || !pending.length || deleting}
+                    onClick={() => void run(pending)}
+                  >
+                    Grade unscored ({pending.length})
+                  </button>
+                )}
+              </div>
+              <div className="grader-list">
+                {rows.slice(start, start + pageSize).map(({ entry, title, result }) => (
+                  <div key={entry.path}>
+                    <button
+                      className="text-button"
+                      title={title}
+                      onClick={() => {
+                        close();
+                        onOpen(entry.id);
+                      }}
+                    >
+                      {title}
+                    </button>
+                    <small>
+                      {entry.parentId ? 'Agent' : 'Thread'} ·{' '}
+                      {new Date(entry.startTime).toLocaleDateString()}
+                    </small>
+                    {result ? (
+                      <strong
+                        title={new Date(result.graded * 1000).toLocaleString()}
+                        data-low={result.score <= 2}
+                      >
+                        {result.score} / 5
+                      </strong>
+                    ) : (
+                      <button
+                        disabled={busy || unavailable || deleting}
+                        onClick={() => void run([{ entry, title, result }])}
+                      >
+                        Grade
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {!rows.length && <p>No matching sessions</p>}
+              </div>
+              <div className="grader-line">
+                <small>
+                  {rows.length ? start + 1 : 0}–{Math.min(start + pageSize, rows.length)} of{' '}
+                  {rows.length} · Lowest scores first
+                </small>
+                <button disabled={!start} onClick={() => setPage(Math.min(page, last) - 1)}>
+                  Previous
+                </button>
+                <button disabled={page >= last} onClick={() => setPage(page + 1)}>
+                  Next
+                </button>
+              </div>
+            </>
+          )
+        ))}
+    </dialog>
+  );
+}

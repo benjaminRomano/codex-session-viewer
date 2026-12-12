@@ -45,6 +45,9 @@ fn op(span: &str, kind: &str, target: &str, time: f64) -> AgentOperation {
 }
 fn turn(id: &str, end: f64, status: &str) -> Turn {
     Turn {
+        first_token_ms: None,
+        duration_ms: None,
+        terminal_line: None,
         id: id.into(),
         index: 0,
         title: id.into(),
@@ -304,4 +307,52 @@ fn missing_child_and_zero_duration_do_not_fail() {
     let result = analyze(&[root], "root", 0.0, 100.0);
     assert_eq!(result.path.total, 100.0);
     assert!(result.flows.is_empty());
+}
+
+#[test]
+fn concurrency_counts_agents_once_and_respects_clipping() {
+    let mut root = session("root", vec![]);
+    root.turns = vec![
+        turn("first", 90., "complete"),
+        turn("overlap", 50., "complete"),
+    ];
+    let mut peer = session("peer", vec![]);
+    peer.turns = vec![turn("work", 65., "running")];
+    peer.turns[0].start_time = 20.;
+    let result = analyze(&[root, peer], "root", 30., 85.);
+    assert_eq!(result.parallelism.peak, 2);
+    assert_eq!(result.parallelism.overlap_ms, 35.);
+    assert_eq!(result.parallelism.windows.len(), 2);
+}
+#[test]
+fn relative_handoffs_and_timeouts_have_distinct_edges() {
+    let mut parent = session(
+        "parent",
+        vec![
+            span("send", "parent", "agent_messages", 2., 3.),
+            span("wait", "parent", "agent_wait", 4., 12.),
+        ],
+    );
+    parent.metadata.agent_path = Some("/root".into());
+    parent.spans[1].output = Some(r#"{"timed_out":true}"#.into());
+    parent.agent_operations = vec![
+        op("send", "send", "./child", 2.),
+        op("wait", "wait", "child", 4.),
+    ];
+    let mut receive = span("in", "child", "agent_messages", 5., 5.);
+    receive.name = "Agent message received".into();
+    receive.target_agent_id = Some("/root".into());
+    let mut peer = session(
+        "child",
+        vec![receive, span("job", "child", "shell", 6., 9.)],
+    );
+    peer.turns.push(turn("t", 10., "complete"));
+    let result = analyze(&[parent, peer], "parent", 0., 12.);
+    assert_eq!(result.flows.len(), 1);
+    assert_eq!(result.flows[0].target_span_id, "in");
+    assert!(result
+        .path
+        .segments
+        .iter()
+        .all(|s| s.span.session_id == "parent"));
 }

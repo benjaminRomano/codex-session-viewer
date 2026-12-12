@@ -166,7 +166,7 @@ fn inference_label_retains_reasoning_and_failed_command_retains_diagnostics() {
         .iter()
         .find(|span| span["callId"] == "reasoning")
         .unwrap();
-    assert_eq!(inference["name"], "Inference");
+    assert_eq!(inference["name"], "Reasoning");
     assert_eq!(inference["track"], "inference");
     let details = load(&input, json!({"sourceLine":1}));
     assert_eq!(

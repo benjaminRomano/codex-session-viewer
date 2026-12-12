@@ -2,6 +2,40 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## 2026-12-12 · Trace workspace
+
+The new Rust projection, graph resolver and concurrency sweep feed a viewport-sized canvas, virtual inspection tables and per-agent Thread mode. The native host is a second file provider. The rewrite retains compatible JSONL framing, historical adapters, detail paging, permissions, the virtual log feed, Perfetto ports and the verified static publication pipeline. Earlier entries below document previous behavior.
+
+### Evidence
+
+Reviewed upstream OpenAI Codex at [48056df0](https://github.com/openai/codex/tree/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs) alongside the older checkout in [format notes](session-format.md).
+
+- [Recorder](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/rollout/src/recorder.rs) timestamps writes. [Policy](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/rollout/src/policy.rs) selects persisted items. Raw response completion is restricted. [History](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/history/src/rollout_payload.rs) can carry a compaction response ID and replacement history. Replaying replacement items would duplicate prior activity.
+- [Protocol](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/protocol/src/protocol.rs) provides optional item clocks, turn metrics and response accounting. [Turn profiles](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/core/src/turn_timing.rs) aggregate sampling, retries and latency. [API telemetry](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/otel/src/events/session_telemetry.rs) describes transport attempts. Neither establishes a reliably joined inference start and end. No private log, analytics, state DB or credentials are imported. Adding request spans requires a separate authorized source with matching identities, clock semantics and start/end evidence.
+- [Code-mode delegation](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/core/src/tools/code_mode/delegate.rs) creates independent action IDs. [Message metadata](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/protocol/src/models.rs) distinguishes host-owned tool records from replayable history. See the temporal pairing limits in [session format](session-format.md). Agent links and the blocking chain can also depend on timing. The graph can be incomplete where records are missing.
+
+### Measurements and validation
+
+Median of three runs per version on macOS arm64, Chrome 158.0.8127.108. Used the same benchmark harness against 46f7564 and the rewrite, four workers, 58 rollouts totaling 436,114,025 bytes, zero scan errors. A live file changed during the first trial. Repeated with a fixed modification cutoff via `--before` and verified file counts and bytes. Cold means a new application index. The OS page cache was not flushed. Browser timings start after selection and exclude picker interaction. Warm means the same File selection.
+
+| Cost                                   |             Main |       Rewrite |
+| -------------------------------------- | ---------------: | ------------: |
+| Disk walk and stats, Node              |          6.29 ms |       6.27 ms |
+| Chrome cold index                      |         484.6 ms |      131.7 ms |
+| Chrome warm index                      |           0.1 ms |        0.2 ms |
+| 271 KB first / repeat                  |     3.2 / 2.2 ms | 3.2 / <0.1 ms |
+| 93.37 MB first / repeat                | 263.3 / 261.6 ms | 82.9 / 0.1 ms |
+| 93.37 MB late detail                   |         228.4 ms |        0.4 ms |
+| Eager 22-agent graph after root sample |         403.0 ms |       50.1 ms |
+| Main JS heap after large repeat        |         15.40 MB |       9.06 MB |
+| Maximum timer delay                    |           2.1 ms |        1.0 ms |
+
+The browser now streams bytes into SIMD-enabled WASM, caches parsed snapshots and indexes physical offsets. Streaming a late detail from byte zero dominated the old interaction. Warm sample differences near 0.1 ms approach timer resolution. Heap excludes worker heaps, WASM, browser native buffers and peak RSS. Reopening files, permission prompts and different disk hardware can change results.
+
+A separate live native catalog pass covered 77 files, cold 87.4 ms, warm 4.4 ms, largest trace 54.8 ms, late detail 3.2 ms. Chrome showed the first canvas after 117 ms, 22 agents and 115 communication links after 320 ms. During 36 wheel events the median time to next frame was 16.7 ms and p95 was 17.4 ms. Main JS heap was 30.4 MB. No real screenshots, request logs or payloads were retained. Read-only corpus validation across 503 turns included 43 child files and 23 partial turns, 25,016 spans and 4,280 temporally associated cell actions. No invalid span, identity or log reference was reported. Large-string elisions remained and prevent treating compact previews as complete content.
+
+The stress test caught excessive visible rows on the first layout. The current lanes are 22 pixels. The snapshot retry regression originally attempted to force an error on a cache hit. It now verifies reuse and then reopens the directory to test bounded retry. Synthetic CI enforces cache reuse and coarse smoke budgets for index, load, graph and wheel response. These catch stalls and cannot guarantee hardware-independent latency. The local grader experiment is described in [graders](graders.md). The live Luna API contract remains unverified.
+
 ## 2026-09-09: repository license
 
 Adopted Apache 2.0 at the repository root using the complete license text from

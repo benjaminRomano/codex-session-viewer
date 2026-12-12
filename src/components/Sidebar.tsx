@@ -74,12 +74,15 @@ export function Sidebar(p: SidebarProps) {
   const [infoId, setInfoId] = useState('');
   const root = p.sessions.find((s) => s.metadata.id === p.rootId);
   const focused = p.sessions.find((s) => s.metadata.id === p.focusId) ?? root;
-  const roots = topLevelSessions(p.entries);
-  const filtered = roots.filter(
-    (s) =>
-      (p.archive === 'all' || s.archived === (p.archive === 'archived')) &&
-      `${s.title} ${s.model} ${s.id}`.toLowerCase().includes(p.query.toLowerCase()),
-  );
+  const roots = useMemo(() => topLevelSessions(p.entries), [p.entries]);
+  const filtered = useMemo(() => {
+    const query = p.query.toLowerCase();
+    return roots.filter(
+      (s) =>
+        (p.archive === 'all' || s.archived === (p.archive === 'archived')) &&
+        (!query || `${s.title} ${s.model} ${s.id}`.toLowerCase().includes(query)),
+    );
+  }, [roots, p.archive, p.query]);
   const childCounts = useMemo(() => descendantCounts(p.entries), [p.entries]);
   const ordered: { session: ParsedSession; depth: number }[] = [];
   const seen = new Set<string>();

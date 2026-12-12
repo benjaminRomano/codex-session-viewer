@@ -190,6 +190,7 @@ export class SessionStore {
   async openHost(host: LocalHost, options: ScanOptions = {}): Promise<SessionIndex> {
     this.cancel();
     this.host = host;
+    this.activeCache = undefined;
     this.directory = undefined;
     this.source = 'local';
     this.traces = new TraceCache();
@@ -218,7 +219,7 @@ export class SessionStore {
   private titles = new Map<string, string>();
   private source: SessionIndex['source'] = 'files';
   private cache: CacheData = { version: PARSER_VERSION, folders: {} };
-  private uploadCache?: CacheFolder;
+  private activeCache?: CacheFolder;
   private graph?: SessionGraph;
   private graphAbort?: AbortController;
   private scanAbort?: AbortController;
@@ -289,7 +290,7 @@ export class SessionStore {
     this.directory = handle;
     this.host = undefined;
     this.source = 'directory';
-    this.uploadCache = undefined;
+    this.activeCache = undefined;
     this.traces = new TraceCache();
     this.refs.clear();
     this.entries.clear();
@@ -301,6 +302,7 @@ export class SessionStore {
     } catch {
       /* stale handle */
     }
+    check(signal);
     this.folderId = same && saved ? saved.id : crypto.randomUUID();
     await this.saveDirectory({ id: this.folderId, handle });
   }
@@ -352,7 +354,7 @@ export class SessionStore {
     this.host = undefined;
     this.source = 'files';
     this.folderId = `upload:${crypto.randomUUID()}`;
-    this.uploadCache = { entries: {}, touched: Date.now() };
+    this.activeCache = { entries: {}, touched: Date.now() };
     this.traces = new TraceCache();
     this.refs.clear();
     this.entries.clear();
@@ -431,7 +433,7 @@ export class SessionStore {
     this.host = undefined;
     this.source = 'files';
     this.folderId = `upload:${crypto.randomUUID()}`;
-    this.uploadCache = { entries: {}, touched: Date.now() };
+    this.activeCache = { entries: {}, touched: Date.now() };
     this.traces = new TraceCache();
     this.refs.clear();
     this.entries.clear();
@@ -467,7 +469,7 @@ export class SessionStore {
       throw new Error('Select the .codex directory containing sessions or archived_sessions.');
     // FileList exposes no directory identity. Keep metadata only for this immutable
     // selection's refreshes; another upload can have identical paths and file stats.
-    if (indexFile) await this.readTitles(indexFile);
+    if (indexFile) await this.readTitles(indexFile, undefined, options.signal);
     return this.scan(options);
   }
 
@@ -485,7 +487,17 @@ export class SessionStore {
       cacheHits = 0,
       bytesProcessed = 0,
       totalBytes = 0,
-      lastProgress = 0;
+      lastProgress = performance.now(),
+      lastCheckpoint = lastProgress,
+      visible = false;
+    const progress = () => {
+      if (signal.aborted || !options.onProgress) return;
+      const now = performance.now();
+      if ((visible || !this.entries.size) && now - lastProgress < 100) return;
+      lastProgress = now;
+      visible ||= this.entries.size > 0;
+      emit('scanning');
+    };
     const emit = (phase: ScanProgress['phase']) =>
       options.onProgress?.({
         phase,
@@ -498,6 +510,8 @@ export class SessionStore {
         errors: [...errors],
       });
     try {
+      check(signal);
+      this.entries.clear();
       if (this.directory) {
         this.traces = new TraceCache();
         this.refs.clear();
@@ -508,6 +522,7 @@ export class SessionStore {
           check(signal);
           try {
             const scoped = await this.directory.getDirectoryHandle(name);
+            check(signal);
             found = true;
             await this.enumerate(scoped, name, signal);
           } catch (error) {
@@ -515,20 +530,23 @@ export class SessionStore {
           }
         }
         try {
+          check(signal);
           const indexHandle = await this.directory.getFileHandle('session_index.jsonl');
-          await this.readTitles(await indexHandle.getFile());
+          await this.readTitles(await indexHandle.getFile(), undefined, signal);
           found = true;
         } catch (error) {
+          if (isAbort(error)) throw error;
           if (!(error instanceof DOMException && error.name === 'NotFoundError'))
             errors.push(`Session index: ${message(error)}`);
         }
         if (!found)
           throw new Error('Select the .codex directory containing sessions or archived_sessions.');
       }
-      this.entries.clear();
-      const folder = this.directory
-        ? (this.cache.folders[this.folderId] ??= { entries: {}, touched: Date.now() })
-        : (this.uploadCache ??= { entries: {}, touched: Date.now() });
+      check(signal);
+      const folder = (this.activeCache ??= {
+        entries: { ...this.cache.folders[this.folderId]?.entries },
+        touched: Date.now(),
+      });
       folder.touched = Date.now();
       const pending: Array<{ ref: FileRef; file: File }> = [];
       // getFile retrieves stat information and an immutable snapshot; contents are read only in workers.
@@ -539,6 +557,7 @@ export class SessionStore {
           try {
             check(signal);
             const file = await ref.getFile();
+            check(signal);
             ref.file = file;
             totalBytes += file.size;
             const hit = folder.entries[ref.path];
@@ -553,6 +572,7 @@ export class SessionStore {
               hit.touched = Date.now();
               completed++;
               cacheHits++;
+              progress();
             } else pending.push({ ref, file });
           } catch (error) {
             if (isAbort(error)) throw error;
@@ -564,7 +584,7 @@ export class SessionStore {
       );
       for (const path of Object.keys(folder.entries))
         if (!this.refs.has(path)) delete folder.entries[path];
-      emit('scanning');
+      if (!visible) emit('scanning');
       // Small files become selectable first, including while multi-gigabyte archives continue to scan.
       pending.sort((a, b) => a.file.size - b.file.size);
       await mapConcurrent(
@@ -577,10 +597,7 @@ export class SessionStore {
             const onBytes = (bytes: number) => {
               bytesProcessed += Math.max(0, bytes - reported);
               reported = bytes;
-              if (!signal.aborted && Date.now() - lastProgress > 200) {
-                lastProgress = Date.now();
-                emit('scanning');
-              }
+              progress();
             };
             let metadata: SessionMetadata;
             try {
@@ -622,8 +639,11 @@ export class SessionStore {
           } finally {
             bytesProcessed += Math.max(0, file.size - reported);
             completed++;
-            if (completed % 16 === 0) this.persistCache();
-            if (!signal.aborted) emit('scanning');
+            if (!signal.aborted && this.directory && performance.now() - lastCheckpoint >= 2000) {
+              this.persistCache();
+              lastCheckpoint = performance.now();
+            }
+            progress();
           }
         },
         signal,
@@ -639,8 +659,10 @@ export class SessionStore {
       };
     } finally {
       options.signal?.removeEventListener('abort', externalAbort);
-      this.persistCache();
-      if (this.scanAbort === controller) this.scanAbort = undefined;
+      if (this.scanAbort === controller) {
+        this.scanAbort = undefined;
+        this.persistCache();
+      }
     }
   }
 
@@ -968,6 +990,7 @@ export class SessionStore {
       while (true) {
         check(signal);
         const { done, value } = await reader.read();
+        check(signal);
         if (done) break;
         pending += decoder.decode(value, { stream: true });
         let newline: number;
@@ -984,39 +1007,48 @@ export class SessionStore {
   }
 
   private persistCache(): void {
-    if (!this.directory) return;
+    if (!this.directory || !this.activeCache) return;
     try {
-      const folders = Object.entries(this.cache.folders).sort(
-        (a, b) => b[1].touched - a[1].touched,
-      );
-      this.cache.folders = Object.fromEntries(folders.slice(0, 3));
-      const oldest = Object.values(this.cache.folders)
-        .flatMap((folder) =>
+      // Quota limits the persisted snapshot only. Keep every fingerprint for refreshes
+      // of this selection, and release the working set when switching directories.
+      const folders = Object.entries({ ...this.cache.folders, [this.folderId]: this.activeCache })
+        .sort((a, b) => b[1].touched - a[1].touched)
+        .slice(0, 3);
+      const snapshot: CacheData = {
+        version: PARSER_VERSION,
+        folders: Object.fromEntries(
+          folders.map(([id, folder]) => [id, { touched: folder.touched, entries: {} }]),
+        ),
+      };
+      let remaining = MAX_CACHE_CHARS - JSON.stringify(snapshot).length;
+      const saved: Array<[CacheFolder, string]> = [];
+      const newest = folders
+        .flatMap(([id, folder]) =>
           Object.entries(folder.entries).map(([path, entry]) => ({
-            folder,
+            folder: snapshot.folders[id],
             path,
-            touched: entry.touched,
+            entry,
           })),
         )
-        .sort((a, b) => a.touched - b.touched);
-      let encoded = JSON.stringify(this.cache);
-      while (encoded.length > MAX_CACHE_CHARS && oldest.length) {
-        const entry = oldest.shift()!;
-        delete entry.folder.entries[entry.path];
-        encoded = JSON.stringify(this.cache);
+        .sort((a, b) => b.entry.touched - a.entry.touched);
+      for (const { folder, path, entry } of newest) {
+        // Include the colon and allow one comma even for the first entry.
+        const cost = JSON.stringify(path).length + JSON.stringify(entry).length + 2;
+        if (cost > remaining) break;
+        remaining -= cost;
+        folder.entries[path] = entry;
+        saved.push([folder, path]);
       }
+      this.cache = snapshot;
       // Quota is shared with other apps on this origin. Evict only this viewer's entries.
       while (true) {
         try {
-          globalThis.localStorage?.setItem(CACHE_KEY, encoded);
+          globalThis.localStorage?.setItem(CACHE_KEY, JSON.stringify(snapshot));
           break;
         } catch {
-          if (!oldest.length) break;
-          for (let i = 0, count = Math.max(1, Math.ceil(oldest.length / 2)); i < count; i++) {
-            const entry = oldest.shift()!;
-            delete entry.folder.entries[entry.path];
-          }
-          encoded = JSON.stringify(this.cache);
+          if (!saved.length) break;
+          for (const [folder, path] of saved.splice(Math.floor(saved.length / 2)))
+            delete folder.entries[path];
         }
       }
     } catch {

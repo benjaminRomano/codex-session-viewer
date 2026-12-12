@@ -152,6 +152,7 @@ npx playwright install chrome
 npm run test:e2e              # isolated external Google Chrome
 cargo bench --locked -p session-parser --bench loading
 npm run bench:browser
+npm run bench:catalog         # 2,000 synthetic Chrome directory handles, cold and refresh
 npm run bench:host
 node scripts/test-graders.mjs
 ```

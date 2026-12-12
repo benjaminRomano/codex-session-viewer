@@ -21,6 +21,7 @@
     "local": "cargo run --locked --release -p viewer-host --",
     "test:e2e": "npm run build:wasm && bash scripts/rust-command.sh build --locked -p session-parser --bin session-parser && playwright test",
     "bench:host": "cargo build --release --locked -p viewer-host && node scripts/bench-host.mjs",
+    "bench:catalog": "node scripts/bench-catalog.mjs",
     "bench:browser": "node scripts/bench-browser.mjs",
     "bench:corpus": "bash scripts/rust-command.sh run --release -p session-parser --bin benchmark --",
     "check": "npm run check:ts && npm run check:rust",

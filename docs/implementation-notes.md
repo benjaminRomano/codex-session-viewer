@@ -2,6 +2,24 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## Directory listing under storage pressure
+
+`npm run bench:catalog` creates 2,000 tiny synthetic rollouts split between active and archived directories in an isolated Chrome origin-private filesystem. It includes enumeration, file snapshots, Rust/WASM worker reads, sorting and localStorage writes. It excludes fixture creation and React rendering. Cold starts with empty metadata in a new store, warm refreshes the same open directory. Neither measurement flushes OS disk caches. Medians of three paired trials on this development machine follow.
+
+| Browser operation                       |   Before |  After |
+| --------------------------------------- | -------: | -----: |
+| Cold listing                            | 2,480 ms | 189 ms |
+| First cold result                       |   350 ms |  63 ms |
+| Warm listing                            | 1,649 ms |  54 ms |
+| Warm cache hits                         |    1,403 |  2,000 |
+| Cold list publications                  |    2,014 |      5 |
+| Cold cache writes                       |      126 |      1 |
+| Largest cold delay beyond a 10 ms timer |    28 ms |   2 ms |
+
+Previously each file sorted the entire index. After every 16 completions the store serialized the whole cache repeatedly, once per evicted file. Eviction also dropped metadata for the still-open directory. The first selectable result now appears immediately on validation and subsequent updates are batched at 100 ms with an exact final list. Long scans checkpoint every two seconds at file boundaries. Only the active directory keeps all its fingerprints in memory. A separate newest-first snapshot fits up to three directories in 1,048,576 UTF-16 code units. Reopening a large folder after a page reload can still require partial rescanning. CI checks unchanged-file hits, bounded writes and quota handling independently of machine speed.
+
+The opt-in Chrome file-selection benchmark also ran three times on 57 local files (411,752,326 bytes) with no listing errors. Medians were 157.4 ms cold, 0.1 ms warm with 57 hits, 3.4 ms for the small trace and 82.7 ms for the large trace. Recorded main-thread heap after the large sample was 9.15 MB. The fixed modification-time cutoff excluded one additional file since the prior 58-file test, changing the graph selected for loading. Do not compare graph times across those samples. The benchmark retains only aggregate measurements locally.
+
 ## Offline grader evidence
 
 The literal and failure-count rules share a Rust predicate for scoring and inspection. Reopening evidence parses the requested snapshot again and returns at most 100 matching span IDs. This costs a read on demand and avoids enlarging every cached grade. A pending command and a process still running at return cannot earn a successful outcome. External Chrome confirmed that the cached failed command on an archived agent opens with its recorded stderr. The first capture ran before the canvas had painted. The test now waits for actual canvas pixels. Live Decisions scoring remains unverified. The local rules and Apple adapter operate independently of API billing.

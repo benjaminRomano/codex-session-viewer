@@ -2,6 +2,16 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## Inspector and release verification
+
+The path view uses Rust's observed and unattributed totals and the top twelve operation contributions. Selection and whole-trace statistics use independent sortable tables. Bars compare summed duration with the largest operation. Overlapping slices can add up to more than elapsed time. Strong vertical path lines obscured short work in the original capture, so only the horizontal contribution receives the full stroke.
+
+Reviewing the six-agent recording caught a display error. Rounding both portions to whole seconds showed 2m 11s plus 1m 10s for a 3m 20s path. The inspector now retains fractional seconds (2m 10.5s and 1m 9.5s), covered by unit and Chrome assertions.
+
+Local verification passed 81 frontend, 73 parser, 5 host and 29 external Chrome tests, native/WASM parity and snapshot checks, both synthetic benchmarks, the packaged-site smoke test and SQLite grading. Synthetic captures exercise scope and zoom, multiple selection, breakdown, Thread, compaction, the six-agent failure path and prompt grading. The production check also opens the Review checkpoint from Thread and checks the statistics table. See Actions for the final main result.
+
+An aggregate-only repeat on 91 local files (569 MB) found 56 child files, 24 partial turns, 33,931 spans, 619 elided strings and 88 warnings. No malformed lines, identity mismatches, invalid spans or broken log references. Native host indexing took 287 ms cold and 6.9 ms warm, the 93.37 MB trace loaded in 62 ms, first canvas took 126 ms, and 23 agents with 115 links appeared in 336 ms. Wheel-to-next-frame p95 was 17.9 ms. This changing corpus is separate from the controlled browser comparison below.
+
 ## On-device grading
 
 The Chrome demo uses synthetic sessions and Apple's on-device model via a private socket. One threshold trial described five as less than four. Explanations now include independently measured totals. Use the deterministic rule for exact counts. Empty and incomplete inputs remain unscored. See [grader limitations and adapter contract](graders.md).

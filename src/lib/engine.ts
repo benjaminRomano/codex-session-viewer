@@ -90,9 +90,13 @@ export function useEngineAnalysis(sessions: ParsedSession[], rootId: string, ran
 }
 
 export function formatDuration(ms: number): string {
-  if (ms >= 3600000) return `${Math.floor(ms / 3600000)}h ${Math.floor((ms % 3600000) / 60000)}m`;
   if (ms < 1) return `${Math.round(ms * 1000)} µs`;
   if (ms < 1000) return `${ms.toFixed(ms < 10 ? 1 : 0)} ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(2)} s`;
-  return `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
+  // Round before splitting units, keeping component totals consistent at minute boundaries.
+  const ticks = Math.round(ms / 10);
+  if (ticks < 6000) return `${(ticks / 100).toFixed(2)} s`;
+  const hours = Math.floor(ticks / 360000);
+  const minutes = Math.floor(ticks / 6000) % 60;
+  const seconds = (ticks % 6000) / 100;
+  return `${hours ? hours + 'h ' : ''}${minutes}m ${seconds}s`;
 }

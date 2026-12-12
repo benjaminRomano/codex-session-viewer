@@ -1,6 +1,19 @@
 import { useMemo, useState, useRef, type ReactNode } from 'react';
-import { ArrowLeft, ChevronRight, LoaderCircle, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronRight,
+  LoaderCircle,
+  X,
+  ChartNoAxesColumn,
+  Route,
+  Scan,
+  ChevronDown,
+  ChevronUp,
+  ArrowDown,
+  ArrowUp,
+} from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { sliceColor } from '../lib/perfetto';
 import { Timeline } from './Timeline';
 import { SessionLog } from './SessionLog';
 import { SpanDetails, type LoadDetail } from './SpanDetails';
@@ -22,14 +35,19 @@ interface Props {
 
 type Tab = 'Selection' | 'Critical path' | 'Statistics';
 const tabs: Tab[] = ['Selection', 'Critical path', 'Statistics'];
+const icons = { Selection: Scan, 'Critical path': Route, Statistics: ChartNoAxesColumn };
 const constrain = (height: number) => Math.max(100, Math.min(innerHeight - 180, height));
 
 function Table({
   columns,
+  variant,
+  header,
   count,
   row,
 }: {
   columns: string[];
+  variant: 'spans' | 'path' | 'stats';
+  header?: (column: string) => ReactNode;
   count: number;
   row: (index: number) => ReactNode;
 }) {
@@ -37,7 +55,7 @@ function Table({
   const viewport = useVirtualizer({
     count,
     getScrollElement: () => ref.current,
-    estimateSize: () => 28,
+    estimateSize: () => 30,
     overscan: 8,
   });
   const rows = viewport.getVirtualItems();
@@ -49,11 +67,11 @@ function Table({
     ) : null;
   return (
     <div className="table-scroll" ref={ref}>
-      <table>
+      <table className={variant + '-table'}>
         <thead>
           <tr>
             {columns.map((c) => (
-              <th key={c}>{c}</th>
+              <th key={c}>{header?.(c) ?? c}</th>
             ))}
           </tr>
         </thead>
@@ -125,7 +143,7 @@ export function Workspace({
   const turnSlice = turn && focus.spans.find((s) => s.track === 'turns' && s.turnId === turn.id);
   const [ids, select] = useState<string[]>(turnSlice ? [turnSlice.id] : []);
   const [tab, open] = useState<Tab>('Selection');
-  const [height, resize] = useState(240),
+  const [height, resize] = useState(() => constrain(280)),
     [collapsed, collapse] = useState(!turnSlice);
   const [critical, overlay] = useState(false);
   const [measure, measureRange] = useState<TimeRange | null>(null);
@@ -170,7 +188,10 @@ export function Workspace({
     open(next);
     hover(undefined);
     collapse(false);
-    if (next === 'Critical path') overlay(true);
+    if (next === 'Critical path') {
+      overlay(true);
+      if (tab !== next) chooseSegment(-1);
+    }
   }
   const related = flows.filter(
     (f) => item && (item.id === f.sourceSpanId || item.id === f.targetSpanId),
@@ -315,7 +336,7 @@ export function Workspace({
       {!thread && (
         <section
           className={'details-panel' + (collapsed ? ' collapsed' : '')}
-          style={{ height: collapsed ? 31 : height }}
+          style={{ height: collapsed ? 37 : height }}
         >
           <div
             className="dock-resize"
@@ -324,7 +345,7 @@ export function Workspace({
             tabIndex={0}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
-              drag.current = e.clientY + (collapsed ? 240 : height);
+              drag.current = e.clientY + (collapsed ? 280 : height);
               collapse(false);
             }}
             onPointerMove={(e) => {
@@ -335,17 +356,21 @@ export function Workspace({
               if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                 e.preventDefault();
                 collapse(false);
-                resize(constrain((collapsed ? 240 : height) + (e.key === 'ArrowUp' ? 20 : -20)));
+                resize(constrain((collapsed ? 280 : height) + (e.key === 'ArrowUp' ? 20 : -20)));
               }
             }}
           />
           <div className="details-tabs">
-            {tabs.map((t) => (
-              <button key={t} className={tab === t ? 'active' : ''} onClick={() => activate(t)}>
-                {t}
-                {t === 'Selection' && ids.length ? ' (' + ids.length + ')' : ''}
-              </button>
-            ))}
+            {tabs.map((t) => {
+              const Icon = icons[t];
+              return (
+                <button key={t} className={tab === t ? 'active' : ''} onClick={() => activate(t)}>
+                  <Icon size={15} />
+                  {t}
+                  {t === 'Selection' && ids.length ? ' (' + ids.length + ')' : ''}
+                </button>
+              );
+            })}
             {measure && (
               <span className="measurement">
                 Measurement {duration(measure.end - measure.start)}
@@ -363,7 +388,7 @@ export function Workspace({
               aria-label={collapsed ? 'Expand details panel' : 'Collapse details panel'}
               onClick={() => collapse(!collapsed)}
             >
-              {collapsed ? '▴' : '▾'}
+              {collapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
           </div>
           {!collapsed && (
@@ -408,6 +433,7 @@ export function Workspace({
                     ) : (
                       <div className="selection-layout">
                         <Table
+                          variant="spans"
                           count={selected.length}
                           columns={['Operation', 'Agent', 'Duration']}
                           row={(i) => {
@@ -426,6 +452,7 @@ export function Workspace({
                                 onClick={() => detail(s.id)}
                               >
                                 <td title={TRACK_LABELS[s.track]}>
+                                  <Dot name={s.name} track={s.track} />
                                   {['failed', 'error'].includes(s.status) && (
                                     <b className="failed-op">×</b>
                                   )}
@@ -453,13 +480,29 @@ export function Workspace({
               {tab === 'Critical path' && (
                 <div className="critical-panel">
                   <div className="analysis-note">
-                    Reconstructed blocking path · {duration(path.total)} · {duration(path.inferred)}{' '}
-                    unattributed · {path.segments.length} segments
+                    <strong>{duration(path.total)}</strong>
+                    <span>Reconstructed path · {path.segments.length} segments</span>
+                    <div className="coverage">
+                      <i
+                        style={{
+                          width: (path.total ? (path.observed / path.total) * 100 : 0) + '%',
+                        }}
+                      />
+                    </div>
+                    <span>
+                      <i className="measured-key" />
+                      {duration(path.observed)} observed
+                    </span>
+                    <span>
+                      <i className="gap-key" />
+                      {duration(path.inferred)} unattributed
+                    </span>
                   </div>
                   <div className="critical-content">
                     <Table
+                      variant="path"
                       count={path.segments.length}
-                      columns={['#', 'Operation', 'Agent', 'Duration']}
+                      columns={['Start', 'Operation', 'Agent', 'Duration']}
                       row={(i) => {
                         const cut = path.segments[i],
                           s = lookup.get(cut.span.id) ?? cut.span;
@@ -478,9 +521,11 @@ export function Workspace({
                               if (e.key === 'Enter') show();
                             }}
                           >
-                            <td>{i + 1}</td>
+                            <td title={'Segment ' + (i + 1)}>
+                              {duration(cut.start - range.start)}
+                            </td>
                             <td>
-                              <span className="critical-dot" />
+                              <Dot name={s.name} track={s.track} />
                               {s.name}
                             </td>
                             <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
@@ -489,9 +534,28 @@ export function Workspace({
                         );
                       }}
                     />
-                    {details || (
-                      <div className="critical-empty">
-                        Select a segment to inspect its source and linked operations.
+                    {segment >= 0 && details ? (
+                      <div className="path-inspect">
+                        <button className="back-contributions" onClick={() => chooseSegment(-1)}>
+                          <ArrowLeft size={12} /> Path breakdown
+                        </button>
+                        {details}
+                      </div>
+                    ) : (
+                      <div className="breakdown">
+                        <strong>Time on path{path.statistics.length > 12 && ' · top 12'}</strong>
+                        {path.statistics.slice(0, 12).map((stat) => (
+                          <div key={stat.track + ':' + stat.name}>
+                            <span title={stat.name}>{stat.name}</span>
+                            <Bar
+                              track={stat.track}
+                              name={stat.name}
+                              total={stat.total}
+                              scale={path.total}
+                            />
+                            <span>{duration(stat.total)}</span>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -518,19 +582,98 @@ function Summary({
   const { statistics, error } = useEngineAnalysis(sessions, root, range);
   return error ? <div role="alert">{error}</div> : <Stats statistics={statistics} />;
 }
+function Dot({ name, track }: { name: string; track: string }) {
+  return (
+    <i
+      className="op-dot"
+      style={{ background: track === 'gap' ? '#a7b6c7' : sliceColor(name).base }}
+    />
+  );
+}
+
+function Bar({
+  name,
+  track,
+  total,
+  scale,
+}: {
+  name: string;
+  track: string;
+  total: number;
+  scale: number;
+}) {
+  return (
+    <span className="duration-bar" aria-hidden>
+      <i
+        style={{
+          width: (scale ? (total / scale) * 100 : 0) + '%',
+          background: track === 'gap' ? '#a7b6c7' : sliceColor(name).base,
+        }}
+      />
+    </span>
+  );
+}
+
+const metrics = { Count: 'count', Total: 'total', Average: 'average', Longest: 'max' } as const;
+type Metric = keyof typeof metrics;
 function Stats({ statistics }: { statistics: ReturnType<typeof useEngineAnalysis>['statistics'] }) {
+  const [order, sort] = useState<{ column: Metric; ascending: boolean }>({
+    column: 'Total',
+    ascending: false,
+  });
+  const rows = useMemo(() => {
+    const key = metrics[order.column];
+    if (key === 'total' && !order.ascending) return statistics;
+    const metric = (s: (typeof statistics)[number]) =>
+      key === 'average' ? s.total / s.count : s[key];
+    return [...statistics].sort((a, b) => (metric(a) - metric(b)) * (order.ascending ? 1 : -1));
+  }, [statistics, order]);
   return (
     <Table
-      count={statistics.length}
+      variant="stats"
+      count={rows.length}
       columns={['Operation', 'Track', 'Count', 'Total', 'Average', 'Longest']}
+      header={(c) =>
+        c in metrics ? (
+          <button
+            onClick={() =>
+              sort({ column: c as Metric, ascending: order.column === c && !order.ascending })
+            }
+            title={
+              c === 'Total'
+                ? 'Summed durations can overlap. Bars compare totals with the largest row.'
+                : 'Sort by ' + c
+            }
+          >
+            {c}
+            {order.column === c &&
+              (order.ascending ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
+          </button>
+        ) : (
+          c
+        )
+      }
       row={(i) => {
-        const stat = statistics[i];
+        const stat = rows[i];
         return (
-          <tr key={i}>
-            <td>{stat.name}</td>
+          <tr key={stat.track + ':' + stat.name}>
+            <td title={stat.name}>
+              <Dot name={stat.name} track={stat.track} />
+              {stat.name}
+            </td>
             <td>{TRACK_LABELS[stat.track as keyof typeof TRACK_LABELS]}</td>
             <td>{stat.count}</td>
-            <td>{duration(stat.total)}</td>
+            <td>
+              <div className="total-metric">
+                <Bar
+                  track={stat.track}
+                  name={stat.name}
+                  total={stat.total}
+                  scale={statistics[0]?.total}
+                />
+                {duration(stat.total)}
+              </div>
+            </td>
             <td>{duration(stat.total / stat.count)}</td>
             <td>{duration(stat.max)}</td>
           </tr>

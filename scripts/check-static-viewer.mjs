@@ -68,17 +68,28 @@ try {
   await page.locator('#flow-controls button').click();
   await expect(canvas).toHaveAttribute('data-enabled-flow-count', /^[1-9]/);
   await page.keyboard.press('c');
+  await expect(page.locator('.breakdown .duration-bar').first()).toBeVisible();
   await page.locator('.critical-content tbody tr').first().click();
   await expect(page.locator('.critical-content .span-detail-title')).toBeVisible();
   await page.getByRole('button', { name: 'Thread', exact: true }).click();
   await expect(page.locator('.thread-view')).toContainText('Build a session trace viewer');
+  await page.getByLabel('Thread agent').selectOption({ label: 'Review' });
+  await page.getByRole('button', { name: 'Context', exact: true }).click();
+  await expect(page.locator('.session-log')).toContainText('Review checkpoint.');
+  await page
+    .locator('[data-track="context"] .session-log-focus')
+    .filter({ hasText: 'Context compacted' })
+    .click();
+  await expect(page.locator('.span-detail')).toContainText('example-compaction');
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  await expect(page.locator('.stats-table .duration-bar').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Graders' })).toHaveCount(0);
   assert.ok(assets.has('wasm'));
   assert.deepEqual(problems, []);
   console.log(
     'Chrome verified ' +
       origin +
-      ' · linked turn, WASM, four agents, links, blocking path, thread, static requests only',
+      ' · linked turn, WASM, four agents, links, blocking path, thread, compaction, statistics, static requests only',
   );
 } finally {
   await browser?.close();

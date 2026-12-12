@@ -428,21 +428,27 @@ code {
 .details-tabs {
   display: flex;
   align-items: stretch;
-  gap: 0;
-  border-bottom: 1px solid #cdd3d8;
-  background: #edf0f1;
+  height: 36px;
   flex: none;
+  padding: 0 8px;
+  background: white;
+  box-shadow: inset 0 -1px #d7dfe7;
 }
 .details-tabs > button {
-  border: 0;
-  border-right: 1px solid #d9dfe3;
-  background: transparent;
+  border: none;
   border-radius: 0;
+  background: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: #506172;
+  padding: 0 14px;
+}
+.details-tabs > button:hover {
+  background: #f5f8fb;
 }
 .details-tabs > button.active {
-  background: #fff;
-  box-shadow: inset 0 2px #48799f;
-  color: #275b86;
+  color: #195da3;
+  box-shadow: inset 0 -2px #226bb8;
 }
 .measurement {
   margin-left: auto;
@@ -537,7 +543,7 @@ tbody tr.selected {
 }
 .span-detail-title span {
   font-size: 11px;
-  color: #85929b;
+  color: #52677c;
 }
 .span-detail dl {
   display: grid;
@@ -574,11 +580,56 @@ tbody tr.selected {
   cursor: pointer;
 }
 .analysis-note {
-  padding: 8px 12px;
-  font-size: 11px;
-  color: #8a7769;
-  background: #fffaf4;
-  border-bottom: 1px solid #ede5d9;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 14px;
+  font-size: 12px;
+  color: #526379;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid #e4eaf0;
+  white-space: nowrap;
+  overflow: auto;
+}
+.analysis-note strong {
+  font-size: 15px;
+  color: #213855;
+}
+.coverage,
+.duration-bar {
+  height: 6px;
+  background: #ecf0f5;
+  border-radius: 3px;
+  overflow: hidden;
+  display: block;
+}
+.coverage {
+  flex: 1;
+  min-width: 50px;
+  background: #d5dce5;
+}
+.coverage i,
+.duration-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+.coverage i,
+.measured-key {
+  background: #278676;
+}
+.measured-key,
+.gap-key,
+.op-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 8px;
+  vertical-align: 1px;
+}
+.gap-key {
+  background: #d5dce5;
 }
 .critical-panel {
   display: flex;
@@ -595,22 +646,47 @@ tbody tr.selected {
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   min-height: 0;
 }
-.critical-dot {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #b74f4f;
-  margin-right: 7px;
-}
-.critical-empty {
-  border-left: 1px solid #e2e7eb;
-  padding: 16px;
-  color: #7c8b96;
-  font-size: 11px;
-}
-.critical-content > .span-detail {
+.breakdown,
+.path-inspect {
   min-width: 0;
+  overflow: auto;
+}
+.path-inspect {
+  display: flex;
+  flex-direction: column;
+}
+.back-contributions {
+  align-self: start;
+  color: #275b86;
+  font-size: 11px;
+  border: none;
+  margin: 4px 4px 0;
+}
+.breakdown {
+  padding: 9px 16px;
+  font-size: 12px;
+  color: #364b63;
+}
+.breakdown strong {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+.breakdown > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 45%) 1fr 70px;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+}
+.breakdown > div span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.breakdown > div span:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .empty-workspace {
   flex: 1;
@@ -935,13 +1011,6 @@ tbody tr.selected {
 .details-panel.collapsed .details-content {
   display: none;
 }
-.details-tabs {
-  height: 30px;
-}
-.details-tabs > button {
-  font-size: 11px;
-  padding: 0 14px;
-}
 .details-tabs .dock-toggle {
   margin-left: auto;
   font-size: 17px;
@@ -1105,6 +1174,7 @@ tbody tr.selected {
 }
 
 .inspector {
+  container-type: inline-size;
   height: 100%;
   overflow: auto;
   min-width: 0;
@@ -1115,6 +1185,7 @@ tbody tr.selected {
 }
 .inspector .span-detail dl {
   grid-template-columns: 84px 1fr;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .usage-row {
@@ -1132,10 +1203,6 @@ tbody tr.selected {
 }
 .details-content .table-scroll {
   height: 100%;
-}
-.details-content td {
-  height: 28px;
-  padding: 4px 10px;
 }
 #flow-controls button[aria-pressed='true'] {
   color: #8b4c00;
@@ -1160,9 +1227,6 @@ tbody tr.selected {
 }
 .trace-heading .breadcrumbs,
 .trace-info,
-.details-tabs > button {
-  font-size: 12px;
-}
 .trace-heading button {
   font-weight: 500;
 }
@@ -1233,19 +1297,82 @@ tbody tr.selected {
 .critical-content .table-scroll {
   border-right: 1px solid #dbe3ec;
 }
+.details-content table {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
 .details-content th {
-  color: #435367;
+  color: #4b6078;
+  font-weight: 500;
+  background: #f6f8fa;
   font-size: 11px;
-  padding: 5px 10px;
+  padding: 0 14px;
+  height: 28px;
 }
 .details-content td {
   font-size: 12px;
   border-bottom: 1px solid #eff2f6;
-  color: #34475a;
+  color: #27394c;
+  height: 30px;
+  padding: 0 14px;
 }
-.details-content td:last-child,
-.details-content th:last-child {
+.details-content th:last-child,
+.details-content td:last-child {
   text-align: right;
+  width: 96px;
+}
+.details-content td:last-child {
+  font-weight: 500;
+}
+.details-content .path-table {
+  min-width: 440px;
+}
+.path-table th:first-child {
+  width: 92px;
+}
+.path-table td:first-child {
+  color: #677789;
+}
+.path-table th:nth-child(3),
+.spans-table th:nth-child(2) {
+  width: 24%;
+}
+.details-content .stats-table {
+  min-width: 660px;
+}
+.stats-table th:nth-child(1) {
+  width: 26%;
+}
+.stats-table th:nth-child(2) {
+  width: 17%;
+}
+.stats-table th:nth-child(3) {
+  width: 82px;
+}
+.stats-table th:nth-child(5) {
+  width: 96px;
+}
+.stats-table th:nth-child(n + 3),
+.stats-table td:nth-child(n + 3) {
+  text-align: right;
+}
+.stats-table th button {
+  background: none;
+  border: none;
+  font: inherit;
+  padding: 0;
+  color: inherit;
+  gap: 2px;
+}
+.stats-table th button:hover {
+  color: #195da3;
+}
+.total-metric {
+  display: grid;
+  grid-template-columns: 1fr 70px;
+  align-items: center;
+  gap: 8px;
 }
 .details-content tbody tr.selected {
   background: #e4f0ff;
@@ -1284,4 +1411,22 @@ tbody tr.selected {
   white-space: nowrap;
   text-overflow: ellipsis;
   font-family: ui-monospace, monospace;
+}
+
+@container (min-width: 780px) {
+  .inspector .span-detail {
+    display: grid;
+    grid-template-columns: minmax(300px, 34%) minmax(0, 1fr);
+    column-gap: 24px;
+    align-content: start;
+  }
+  .inspector .evidence {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .inspector .span-detail > :not(.evidence) {
+    grid-column: 2;
+    min-width: 0;
+  }
 }

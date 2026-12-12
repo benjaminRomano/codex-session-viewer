@@ -565,3 +565,26 @@ test('six-agent release workload links the recorded children, nested actions and
   expect(await page.locator('.session-log-entry').count()).toBeLessThan(100);
   expect(errors).toEqual([]);
 });
+
+test('compare operation totals and inspect observed path contributions', async ({ page }) => {
+  await openExample(page);
+  const dock = page.locator('.details-panel');
+  await dock.getByRole('button', { name: 'Statistics' }).click();
+  const table = dock.locator('.stats-table');
+  await expect(table.locator('tbody .duration-bar i').first()).toHaveCSS('width', /^[1-9]/);
+  await page.screenshot({ path: 'output/playwright/statistics.png' });
+  const count = table.getByRole('button', { name: 'Count' });
+  await count.click();
+  const first = table.locator('tbody tr:not([aria-hidden]) td:nth-child(3)').first();
+  await expect.poll(async () => Number(await first.textContent())).toBeGreaterThan(1);
+  await count.click();
+  await expect(first).toHaveText('1');
+  await dock.getByRole('button', { name: 'Critical path' }).click();
+  await expect(dock.locator('.analysis-note')).toContainText('observed');
+  await expect(dock.locator('.breakdown .duration-bar').first()).toBeVisible();
+  await page.screenshot({ path: 'output/playwright/breakdown.png' });
+  await dock.locator('.path-table tbody tr').first().click();
+  await expect(dock.locator('.evidence')).toBeVisible();
+  await dock.getByRole('button', { name: 'Path breakdown' }).click();
+  await expect(dock.locator('.breakdown')).toBeVisible();
+});

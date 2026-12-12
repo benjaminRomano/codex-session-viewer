@@ -169,9 +169,9 @@ export function paint(
     c.lineTo(ex - 8, ey + 5);
     c.fill();
   }
-  c.strokeStyle = '#ce2035';
-  c.lineWidth = 3;
+  const connectors = new Path2D();
   c.beginPath();
+  let lastY = 0;
   let last: number | undefined;
   let lastWidth = 0;
   for (const seg of path) {
@@ -184,12 +184,21 @@ export function paint(
     // would otherwise turn parallel work into a solid rectangle at low zoom.
     const px = x(seg.start),
       right = x(seg.end);
-    if (last === seg.start && (lastWidth >= 3 || right - px >= 3)) c.lineTo(px, y);
-    else c.moveTo(px, y);
+    if (last === seg.start && (lastWidth >= 3 || right - px >= 3)) {
+      connectors.moveTo(px, lastY);
+      connectors.lineTo(px, y);
+    }
+    lastY = y;
+    c.moveTo(px, y);
     c.lineTo(right, y);
     lastWidth = right - px;
     last = seg.end;
   }
+  c.lineWidth = 1.5;
+  c.strokeStyle = '#ce203586';
+  c.stroke(connectors);
+  c.lineWidth = 3;
+  c.strokeStyle = '#ce2035';
   c.stroke();
   if (measure) {
     c.fillStyle = '#2667e71a';

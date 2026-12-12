@@ -25,7 +25,9 @@ Treat shared rollouts as sensitive. A file can include prompts, paths, code and 
   to center it on the timeline without changing zoom.
 - **Latency.** Select multiple spans, measure an interval, compare operation
   statistics, or follow the critical path through child-agent completion joins.
-  Inspect critical-path operations directly beside the path table.
+  Review observed and unattributed time beside the path. Click a segment to
+  inspect its source. Sort statistics by count, total, average or longest
+  duration. Bars compare summed duration with the largest operation.
 - **Large histories.** Streaming WASM parsing, bounded worker concurrency, cached
   metadata and eager descendant loading keep indexing separate from interaction.
 
@@ -100,6 +102,9 @@ Select a thread to replace the session list with its agent tree and turn control
 **All sessions** closes the trace and returns to the list. Collapse the sidebar or
 resize/collapse the bottom dock for more timeline space. Descendants load
 independently and automatically, including files in the archive.
+
+See [synthetic snapshots](docs/trace-snapshots.md) for the small, committed
+three-agent parser regression and how to review an intentional diff.
 
 ## Large synthetic example
 

@@ -140,7 +140,7 @@ export function SpanDetails({
   return (
     <div className="span-detail">
       {!compact && (
-        <>
+        <div className="evidence">
           <div className="span-detail-title">
             <strong>{span.name}</strong>
             <span>{span.status}</span>
@@ -230,7 +230,7 @@ export function SpanDetails({
                   </div>
                 ))}
           </dl>
-        </>
+        </div>
       )}
       {loading && (
         <div className="detail-loading" role="status">

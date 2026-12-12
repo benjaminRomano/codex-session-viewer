@@ -63,6 +63,95 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('metadata loading', () => {
+  it('publishes early and final lists without per-file writes or evicting active fingerprints', async () => {
+    const files = Array.from({ length: 600 }, (_, i) =>
+      rollout({ ...metadata(String(i)), title: 'example "session" '.repeat(120) }),
+    );
+    const handle = {
+      getDirectoryHandle: async (name: string) => ({
+        async *values() {
+          for (let i = name === 'sessions' ? 0 : 1; i < files.length; i += 2)
+            yield { kind: 'file', name: 'rollout-' + i + '.jsonl', getFile: async () => files[i] };
+        },
+      }),
+      getFileHandle: async () => {
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    const parser = new TestParser();
+    const store = new SessionStore(parser);
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+    const writes = vi.spyOn(localStorage, 'setItem');
+    try {
+      const sizes: number[] = [];
+      const cold = await store.openDirectory(handle, {
+        onProgress: (p) => sizes.push(p.sessions.length),
+      });
+      expect(sizes).toEqual([0, 0, 1, files.length]);
+      expect(cold.sessions.filter((s) => s.archived)).toHaveLength(300);
+      expect(writes).toHaveBeenCalledTimes(1);
+      const saved = storage.get('codex-session-viewer:metadata')!;
+      expect(saved.length).toBeLessThanOrEqual(1024 * 1024);
+      const folder = Object.values(JSON.parse(saved).folders)[0] as { entries: object };
+      expect(Object.keys(folder.entries).length).toBeGreaterThan(0);
+      expect(Object.keys(folder.entries).length).toBeLessThan(files.length);
+      sizes.length = 0;
+      const warm = await store.scan({ onProgress: (p) => sizes.push(p.sessions.length) });
+      expect(sizes).toEqual([0, 1, files.length]);
+      expect(warm.cacheHits).toBe(files.length);
+      expect(parser.scans).toBe(files.length);
+      writes.mockImplementation(() => {
+        throw new DOMException('Full', 'QuotaExceededError');
+      });
+      files.pop();
+      expect((await store.scan()).sessions).toHaveLength(files.length);
+      expect((await store.scan()).cacheHits).toBe(files.length);
+    } finally {
+      clock.mockRestore();
+      writes.mockRestore();
+    }
+  });
+
+  it('ignores an old file snapshot that arrives after another source has opened', async () => {
+    const store = new SessionStore(new TestParser());
+    let begin!: () => void, release!: (value: File) => void;
+    let reads = 0;
+    const started = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
+    const pending = new Promise<File>((resolve) => {
+      release = resolve;
+    });
+    const handle = {
+      getDirectoryHandle: async (name: string) => ({
+        async *values() {
+          if (name === 'sessions')
+            yield {
+              kind: 'file',
+              name: 'rollout-old.jsonl',
+              getFile: async () => {
+                if (++reads === 1) return rollout(metadata('old'));
+                begin();
+                return pending;
+              },
+            };
+        },
+      }),
+      getFileHandle: async () => {
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    await store.openDirectory(handle);
+    storage.clear();
+    const old = store.scan();
+    await started;
+    await store.openFiles([rollout(metadata('new'))]);
+    release(rollout(metadata('old')));
+    await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+    expect(store.sessions.map((s) => s.id)).toEqual(['new']);
+    expect(storage.size).toBe(0);
+  });
+
   it('retries a native rollout with a fresh snapshot when Codex appends during reading', async () => {
     const old = rollout(metadata('a'), 1);
     const fresh = rollout({ ...metadata('a'), turnCount: 2 }, 2);

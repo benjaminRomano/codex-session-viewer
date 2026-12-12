@@ -23,4 +23,5 @@
 - [x] Verified [the async track deployment](https://github.com/benjaminRomano/codex-session-viewer/actions/runs/49025275831) at e8f3109 in live Chrome.
 - [x] Inspect clipped path contributions and jump from statistics to matching spans. Reveal folded agents on linked navigation.
 - [x] Count observed tool failures offline and jump from cached rule scores to matching spans.
-- [ ] Reduce large-directory listing overhead and verify the next main deployment in Chrome.
+- [x] Batch large-directory updates and exercise an oversized metadata cache in CI.
+- [ ] Verify the next main deployment in Chrome, including segment navigation and statistics selection.

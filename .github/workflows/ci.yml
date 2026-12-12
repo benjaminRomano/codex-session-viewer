@@ -60,6 +60,8 @@ jobs:
       - run: npm run test:e2e
       - run: npm run bench:browser
         timeout-minutes: 3
+      - run: npm run bench:catalog
+        timeout-minutes: 3
       - run: npm run bench:host
         timeout-minutes: 5
       - run: node scripts/test-graders.mjs

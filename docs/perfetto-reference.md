@@ -45,10 +45,9 @@ Codex track modeling, and layout code are original adaptations.
 - `M` measures the bounds of selected spans, or enables a time-range drag when
   no spans are selected. `F` immediately centers the selected span/selection union,
   filling 80% of the plot, or fits the current scope when nothing is selected.
-  The overview can be brushed to zoom or clicked to center; double-clicking the
-  overview resets the current scope. Double-clicking an agent group drills
+  Double-clicking the time ruler resets the current scope. Double-clicking an agent group drills
   into it through the application callback.
-- Codex groups/track labels and the activity overview are domain-specific. The
+- Codex groups/track labels are domain-specific. The
   application uses system Arial typography rather than copying Perfetto's font
   bundle. This is not a pixel-identical reproduction of the entire Perfetto UI.
 - The red path uses the exact start/end intervals of supplied critical-path
@@ -72,7 +71,7 @@ Positions are indexed by span ID for linked navigation.
 
 The scrolling canvas is only the size of the visible viewport; it is never a
 canvas the height of the full trace. Binary search finds the first visible row
-and the first relevant span in each nonoverlapping lane. Short events receive a minimum width. The overview shows a Rust sweep of concurrent agent turns, with selected spans and blocking segments drawn separately. Multiple concurrent turns of one agent count once. The display describes active turn windows, including waits. The DOM
+and the first relevant span in each nonoverlapping lane. Short events receive a minimum width. The DOM
 does not contain one element per trace span. The focused canvas supports arrow
 keys to select spans, Shift to extend selection, Home/End to jump, and Enter to
 inspect the selected agent. A screen-reader status announces the selected span;

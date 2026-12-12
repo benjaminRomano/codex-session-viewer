@@ -20,4 +20,6 @@
 - [x] Demonstrate on-device prompt scoring with explanations, persisted results and corpus summaries. Keep private data local.
 - [x] Record synthetic-only Chrome walkthroughs and rerun quality and performance checks.
 - [x] Remove the branch marks and subdivisions from Code mode. Let concurrent cells and actions share the same pool of layers.
-- [ ] Verify the final async track release through main CI and the live Chrome smoke test. Record the run and release SHA in the handoff.
+- [x] Verified [the async track deployment](https://github.com/benjaminRomano/codex-session-viewer/actions/runs/49025275831) at e8f3109 in live Chrome.
+- [x] Inspect clipped path contributions and jump from statistics to matching spans. Reveal folded agents on linked navigation.
+- [ ] Improve offline grading and verify the next main deployment in Chrome.

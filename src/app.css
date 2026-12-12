@@ -655,8 +655,25 @@ tbody tr.selected {
   display: flex;
   flex-direction: column;
 }
+.segment-nav {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #405367;
+}
+.segment-nav span {
+  margin-left: auto;
+  margin-right: 5px;
+}
+.segment-nav button {
+  border: 0;
+  padding: 5px;
+}
 .back-contributions {
-  align-self: start;
   color: #275b86;
   font-size: 11px;
   border: none;
@@ -672,19 +689,25 @@ tbody tr.selected {
   font-weight: 600;
   margin-bottom: 5px;
 }
-.breakdown > div {
+.breakdown > button {
+  width: 100%;
+  padding: 0;
+  border: none;
+  font-size: inherit;
+  color: inherit;
+  text-align: left;
   display: grid;
-  grid-template-columns: minmax(100px, 45%) 1fr 70px;
+  grid-template-columns: minmax(100px, 45%) 1fr minmax(72px, auto);
   align-items: center;
   gap: 8px;
   height: 28px;
 }
-.breakdown > div span:first-child {
+.breakdown > button span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.breakdown > div span:last-child {
+.breakdown > button span:last-child {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

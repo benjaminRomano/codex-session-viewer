@@ -20,7 +20,15 @@ import {
   wheelZoomRatio,
   type CriticalSegmentRange,
 } from '../lib/perfetto';
-import { scene, visit, groupHeight, laneHeight, labelWidth as left } from '../lib/scene';
+import {
+  failureCenter,
+  failureRadius,
+  scene,
+  visit,
+  groupHeight,
+  laneHeight,
+  labelWidth as left,
+} from '../lib/scene';
 import { paint } from '../lib/paint';
 import './timeline.css';
 
@@ -51,7 +59,7 @@ function point(e: PointerEvent<HTMLCanvasElement>) {
   return { x: e.clientX - r.left, y: e.clientY - r.top };
 }
 const interval = (a: number, b: number) => ({ start: Math.min(a, b), end: Math.max(a, b) });
-const enabled = () => !document.querySelector('dialog[open],.trace-timeline[hidden]');
+const enabled = () => !document.querySelector('dialog[open],.trace-timeline[hidden],.drawer-scrim');
 
 export function Timeline(p: Props) {
   const { sessions, flows, selectedIds, range } = p;
@@ -284,15 +292,29 @@ export function Timeline(p: Props) {
     let found: Span | undefined,
       best = Infinity;
     const t = time(x),
-      slop = (5 * duration) / plot;
-    visit(row, { start: t - slop, end: t + slop }, (s) => {
-      const distance = Math.max(0, s.startTime - t, t - s.endTime);
-      if (distance < best) {
-        found = s;
-        best = distance;
-      }
-    });
-    return found;
+      pixelsPerMs = plot / duration,
+      slop = failureRadius / pixelsPerMs,
+      dy = y - (Math.round(row.y - top) + row.height / 2);
+    let markerHit: Span | undefined;
+    visit(
+      row,
+      { start: Math.max(view.start, t - slop), end: Math.min(view.end, t + slop) },
+      (s) => {
+        // Failure markers paint last. A neighboring slice under the circle must not win.
+        const dx = failureCenter(
+          s.status,
+          (s.startTime - t) * pixelsPerMs,
+          (s.endTime - t) * pixelsPerMs,
+        );
+        if (dx !== undefined && dx * dx + dy * dy <= failureRadius * failureRadius) markerHit = s;
+        const distance = Math.max(0, s.startTime - t, t - s.endTime);
+        if (distance < best && distance * pixelsPerMs <= 5) {
+          found = s;
+          best = distance;
+        }
+      },
+    );
+    return markerHit ?? found;
   }
   function down(e: PointerEvent<HTMLCanvasElement>) {
     if (e.button > 1) return;

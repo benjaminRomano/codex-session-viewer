@@ -1,5 +1,5 @@
 import { formatDuration, sliceColor, type CriticalSegmentRange } from './perfetto';
-import { labelWidth as left, type scene, visit } from './scene';
+import { failureCenter, failureRadius, labelWidth as left, type scene, visit } from './scene';
 import type { Flow, Span, TimeRange } from '../types';
 
 function surface(el: HTMLCanvasElement, width: number, height: number) {
@@ -51,9 +51,18 @@ export function paint(
   const c = surface(canvas, width, height),
     r = surface(ruler, width, 27);
   const x = (t: number) => left + ((t - view.start) / (view.end - view.start)) * plot;
+  const rows = layout.visible(top, top + height);
+  // Pin the agent in the ruler when its header scrolls away, without covering slices.
+  const firstRow = rows[0];
+  const pinned = firstRow && (!firstRow.group || firstRow.y + firstRow.height / 2 <= top);
+  if (pinned) {
+    r.font = '600 11px system-ui';
+    r.fillStyle = '#172d42';
+    label(r, firstRow.agentName, 10, 7, left - 20);
+  }
   r.fillStyle = '#53667c';
   r.font = '10px ui-monospace, monospace';
-  r.fillText(formatDuration(view.end - view.start) + ' visible', 10, 14);
+  r.fillText(formatDuration(view.end - view.start) + ' visible', 10, pinned ? 20 : 14);
   const ideal = ((view.end - view.start) * 94) / plot;
   const unit = 10 ** Math.floor(Math.log10(ideal));
   const step = ([1, 2, 5, 10].find((n) => n * unit >= ideal) ?? 10) * unit;
@@ -66,7 +75,7 @@ export function paint(
     r.fillRect(px, 16, 1, 11);
     r.fillText(i ? formatDuration(i * step) : '0 s', px + 5, 12);
   }
-  for (const row of layout.visible(top, top + height)) {
+  for (const row of rows) {
     const y = Math.round(row.y - top),
       mid = y + row.height / 2;
     c.fillStyle = row.group ? '#e7edf3' : '#fafbfd';
@@ -111,20 +120,22 @@ export function paint(
       }
       c.fillStyle = on ? color.textVariant : span.track === 'gap' ? '#53687b' : color.text;
       const tx = Math.max(l, left) + 4;
-      const available = Math.min(width, l + w) - tx - 3;
+      const marker = failureCenter(span.status, start, end);
+      if (marker !== undefined) failures.push(marker);
+      const available =
+        Math.min(width, marker === undefined ? l + w : marker - failureRadius) - tx - 3;
       if (available > 26 && span.track !== 'gap') {
         const name =
           (span.track === 'shell' || span.track === 'skills' ? span.code?.slice(0, 120) : null) ||
           span.name.replace(/^(functions|collaboration)\./, '');
         label(c, name, tx, mid, available);
       }
-      if (['error', 'failed'].includes(span.status)) failures.push(Math.max(l + 5, end - 6));
     });
     // Draw after ordinary slices so subpixel neighbors cannot cover the cross.
     for (const cx of failures) {
       c.fillStyle = '#cf2029';
       c.beginPath();
-      c.arc(cx, mid, 6, 0, 2 * Math.PI);
+      c.arc(cx, mid, failureRadius, 0, 2 * Math.PI);
       c.fill();
       c.lineWidth = 1.6;
       c.strokeStyle = '#fff';

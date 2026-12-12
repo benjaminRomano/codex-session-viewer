@@ -403,3 +403,70 @@ test('Thread filters all agents by source, phase, and preview', async ({ page })
   await page.getByRole('button', { name: 'Failures', exact: true }).click();
   await expect(feed.locator('.session-log-failure').first()).toBeVisible();
 });
+
+test('a filtered Thread restores its place after following an entry to the timeline', async ({
+  page,
+}) => {
+  const { family } = await import('../scripts/trace-family.ts');
+  await page.goto('/');
+  await page.getByLabel('Import session files').setInputFiles(
+    family().map((body, i) => ({
+      name: 'agent-' + i + '.jsonl',
+      mimeType: 'application/json',
+      buffer: Buffer.from(body),
+    })),
+  );
+  const thread = page.getByRole('button', { name: 'Thread', exact: true });
+  await thread.click();
+  const agent = page.getByLabel('Thread agent');
+  await agent.selectOption({ label: 'Parser' });
+  const tools = page.getByRole('button', { name: 'Tools', exact: true });
+  await tools.click();
+  const search = page.getByLabel('Search thread previews');
+  await search.fill('cargo');
+  const scroll = page.getByRole('region', { name: 'Session log entries' });
+  await scroll.evaluate((el) => {
+    el.scrollTop = 4000;
+  });
+  await settleScroll(page);
+  const offset = await scroll.evaluate((el) => el.scrollTop);
+  expect(offset).toBeGreaterThan(2000);
+  const target = await scroll.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    return document
+      .elementFromPoint(bounds.left + 50, bounds.top + 90)
+      ?.closest('.session-log-entry')
+      ?.getAttribute('data-log-id');
+  });
+  expect(target).toBeTruthy();
+  await page.locator(`[data-log-id="${target}"] .session-log-focus`).click();
+  await expect(page.locator('.span-detail-title')).toBeVisible();
+  await thread.click();
+  await expect(agent.locator('option:checked')).toHaveText('Parser');
+  await expect(tools).toHaveAttribute('aria-pressed', 'true');
+  await expect(search).toHaveValue('cargo');
+  await settleScroll(page);
+  await expect
+    .poll(async () => Math.abs((await scroll.evaluate((el) => el.scrollTop)) - offset))
+    .toBeLessThan(50);
+});
+
+test('narrow layouts keep the sidebar, path and compaction reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  await openLog(page);
+  await page.getByLabel('Thread agent').selectOption({ label: 'Review' });
+  await page.getByRole('button', { name: 'Context', exact: true }).click();
+  await expect(page.locator('[data-track=context] .session-log-duration')).toHaveText('2.00 s');
+  await page.locator('.session-log-focus').filter({ hasText: 'Context compacted' }).click();
+  await expect(page.locator('.span-detail')).toContainText('example-compaction');
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  await expect(page.locator('.agent-tree')).toBeVisible();
+  await page.getByRole('button', { name: 'Close sidebar' }).click();
+  await expect(page.locator('.agent-tree')).toBeHidden();
+  await page.locator('.trace-heading').getByRole('button', { name: 'Critical path' }).click();
+  await expect(page.locator('.path-table')).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(
+    await page.locator('.path-table').evaluate((el) => el.getBoundingClientRect().right),
+  ).toBeLessThanOrEqual(390);
+});

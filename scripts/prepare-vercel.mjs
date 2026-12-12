@@ -105,8 +105,14 @@ async function readArtifact(inputDir) {
   // Nested document routes must resolve entry assets at the origin root.
   // Byte-identical HTML alone cannot catch an app that requests /session/.../assets.
   const document = files.get('index.html').toString('utf8');
+  // Only the exact checked-in tab icon may be embedded in the HTML. Keep all
+  // executable assets root-relative, and reject arbitrary inline links.
+  const source = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const icon = /<link\s+rel="icon"\s+href="(data:image\/svg\+xml,[^"]+)"\s*\/?>/;
+  const trusted = source.match(icon)?.[1];
+  const entries = document.replace(icon, (tag, href) => (href === trusted ? '' : tag));
   const references = [
-    ...document.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)=["']([^"']+)["']/g),
+    ...entries.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)=["']([^"']+)["']/g),
   ].map((match) => match[1]);
   if (!references.length) throw new Error('Document is missing entry asset references.');
   for (const reference of references) {

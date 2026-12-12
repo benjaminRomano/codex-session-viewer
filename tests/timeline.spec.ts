@@ -310,6 +310,8 @@ test('selected instant operations have a visible outline and retain their failur
       record.payload.type === 'function_call',
   );
   firstOutput.timestamp = firstCall.timestamp;
+  // The next command starts under the right half of the instant failure glyph.
+  records[records.indexOf(firstOutput) + 1].timestamp = '2026-09-07T20:00:01.700Z';
   firstOutput.payload.output = JSON.stringify({ exit_code: 1, output: 'Fixture command failed' });
   await page.route('**/demo/demo-root.jsonl', (route) =>
     route.fulfill({
@@ -320,7 +322,7 @@ test('selected instant operations have a visible outline and retain their failur
   await openExample(page);
   const box = await geometry(page);
   const shell = box.at(1.5, 6);
-  await page.mouse.click(shell.x, shell.y);
+  await page.mouse.click(shell.x + 4, shell.y);
   await expect(page.locator('.span-detail-title')).toContainText('error');
   const colors = await page.getByTestId('timeline-canvas').evaluate(
     (canvas, args) => {
@@ -354,6 +356,8 @@ test('selected instant operations have a visible outline and retain their failur
   expect(colors.white).toBeGreaterThan(2);
   expect(colors.selectionWidth).toBeGreaterThanOrEqual(8);
   await page.screenshot({ path: 'output/playwright/timeline-failed-span.png' });
+  await page.mouse.click(shell.x + 10, shell.y);
+  await expect(page.locator('.span-detail-title')).toContainText('complete');
 });
 
 test('thousands of overlapping slices use a viewport-sized canvas and survive resize/scroll', async ({
@@ -362,10 +366,11 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
   await page.addInitScript(() => {
     const originalClear = CanvasRenderingContext2D.prototype.clearRect;
     const originalText = CanvasRenderingContext2D.prototype.fillText;
-    const state = window as unknown as { timelineLabels: string[] };
+    const state = window as unknown as { timelineLabels: string[]; rulerLabels: string[] };
     state.timelineLabels = [];
     CanvasRenderingContext2D.prototype.clearRect = function (...args) {
       if (this.canvas.dataset.testid === 'timeline-canvas') state.timelineLabels = [];
+      if (this.canvas.classList.contains('timeline-ruler')) state.rulerLabels = [];
       return originalClear.apply(this, args);
     };
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
@@ -374,6 +379,7 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
         x < Number(this.canvas.dataset.labelWidth)
       )
         state.timelineLabels.push(text);
+      if (this.canvas.classList.contains('timeline-ruler')) state.rulerLabels.push(text);
       return maxWidth === undefined
         ? originalText.call(this, text, x, y)
         : originalText.call(this, text, x, y, maxWidth);
@@ -456,12 +462,25 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
       page.evaluate(() => (window as unknown as { timelineLabels: string[] }).timelineLabels),
     )
     .toEqual(['Commands']);
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { rulerLabels: string[] }).rulerLabels.slice(0, 2)),
+    )
+    .toEqual(['Main agent', '1m 48s visible']);
   expect(dimensions.cssHeight).toBeLessThan(760);
   expect(dimensions.bitmapHeight).toBeLessThanOrEqual(
     Math.ceil(dimensions.cssHeight * dimensions.dpr),
   );
   expect(await page.locator('button').count()).toBeLessThan(500);
   await page.screenshot({ path: 'output/playwright/timeline-dense-scrolled.png' });
+  await page.locator('.timeline-viewport').evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { rulerLabels: string[] }).rulerLabels[0]),
+    )
+    .toBe('1m 48s visible');
 });
 
 test('focused canvas supports keyboard selection without a duplicate span list', async ({

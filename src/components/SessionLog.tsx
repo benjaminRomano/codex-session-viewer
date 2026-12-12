@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   defaultRangeExtractor,
   observeElementOffset,
   useVirtualizer,
   type Range,
+  type VirtualItem,
 } from '@tanstack/react-virtual';
 import type { LogEntry, ParsedSession, Span } from '../types';
 import { formatDuration } from '../lib/engine';
@@ -20,7 +21,12 @@ import {
 import { SpanDetails, type LoadDetail } from './SpanDetails';
 import './session-log.css';
 
+export interface ThreadBookmark {
+  filters?: { agent: string; category: string; query: string };
+  position?: { key: string; offset: number; measurements: VirtualItem[] };
+}
 interface SessionLogProps {
+  bookmark?: ThreadBookmark;
   sessions: ParsedSession[];
   load: LoadDetail;
   onHover: (id: string | null) => void;
@@ -178,7 +184,9 @@ function LogCard({
             second: '2-digit',
           })}
         </time>
-        {isTool && (
+        {(isTool ||
+          ((span.track === 'context' || span.track === 'inference') &&
+            span.endTime > span.startTime)) && (
           <span className="session-log-duration">
             {formatDuration(span.endTime - span.startTime)}
           </span>
@@ -210,11 +218,13 @@ function LogCard({
 
 /** Present the engine's canonical entries; no record or operation classification. */
 function LogFeed({
+  bookmark,
+  feedKey,
   items,
   load,
   onHover,
   onFocus,
-}: Omit<SessionLogProps, 'sessions' | 'scopeKey'> & { items: LogItem[] }) {
+}: Omit<SessionLogProps, 'sessions' | 'scopeKey'> & { items: LogItem[]; feedKey: string }) {
   const [expansion, setExpansion] = useState<{ current: string | null; previous: string | null }>({
     current: null,
     previous: null,
@@ -240,7 +250,10 @@ function LogFeed({
     },
     [retainedIndexes],
   );
+  const saved = bookmark?.position?.key === feedKey ? bookmark?.position : undefined;
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
+    initialOffset: saved?.offset ?? 0,
+    initialMeasurementsCache: saved?.measurements ?? [],
     count: items.length,
     getScrollElement: () => scroll.current,
     getItemKey,
@@ -272,6 +285,19 @@ function LogFeed({
     // thousands of pixels. Rows spanning the fold must not move that anchor.
     return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
   };
+  // Save measured heights only on navigation. Thread stays unmounted while
+  // inspecting the timeline, including any expanded payload.
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    return () => {
+      if (bookmark && feedKey && el)
+        bookmark.position = {
+          key: feedKey,
+          offset: el.scrollTop,
+          measurements: virtualizer.takeSnapshot(),
+        };
+    };
+  }, [bookmark, feedKey, virtualizer]);
   useEffect(() => () => hoverCallback.current(null), []);
   return (
     <div className="session-log" data-entry-count={items.length}>
@@ -330,10 +356,14 @@ export function SessionLog({
   onFocus,
   scopeKey,
   fullPage,
+  bookmark,
 }: SessionLogProps) {
-  const [agent, pickAgent] = useState('');
-  const [category, filter] = useState('All');
-  const [query, search] = useState('');
+  const [agent, pickAgent] = useState(bookmark?.filters?.agent ?? '');
+  const [category, filter] = useState(bookmark?.filters?.category ?? 'All');
+  const [query, search] = useState(bookmark?.filters?.query ?? '');
+  useLayoutEffect(() => {
+    if (bookmark) bookmark.filters = { agent, category, query };
+  }, [bookmark, agent, category, query]);
   const items = useMemo(
     () =>
       sessions
@@ -350,6 +380,7 @@ export function SessionLog({
   const key =
     scopeKey ??
     sessions.map((session) => `${session.metadata.id}:${session.spans[0]?.id ?? ''}`).join('|');
+  const feedKey = JSON.stringify([key, agent, category, query]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle && !agent && category === 'All') return items;
@@ -417,7 +448,9 @@ export function SessionLog({
         </div>
       )}
       <LogFeed
-        key={JSON.stringify([key, agent, category, query])}
+        key={feedKey}
+        feedKey={feedKey}
+        bookmark={bookmark}
         items={filtered}
         load={load}
         onHover={onHover}

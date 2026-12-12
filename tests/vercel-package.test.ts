@@ -198,3 +198,12 @@ test.each([
   await expect(prepareVercel(input, output)).rejects.toThrow('root-absolute path');
   await expect(lstat(output)).rejects.toMatchObject({ code: 'ENOENT' });
 });
+
+test('rejects an unrecognized inline tab icon even beside a valid script', async () => {
+  const { input, output } = await artifact();
+  await writeFile(
+    path.join(input, 'index.html'),
+    '<link rel="icon" href="data:image/svg+xml,foreign"/><script src="/assets/index-aB0_-123.js"></script>',
+  );
+  await expect(prepareVercel(input, output)).rejects.toThrow('root-absolute path');
+});

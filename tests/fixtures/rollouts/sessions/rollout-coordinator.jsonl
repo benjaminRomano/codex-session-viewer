@@ -1,0 +1,24 @@
+{"timestamp":"2026-09-07T00:00:00.000Z","type":"session_meta","payload":{"id":"aaaaaaaa-0000-4000-8000-000000000001","agent_path":"/root","agent_nickname":"Coordinator","cwd":"/synthetic","history_mode":"paginated"}}
+{"timestamp":"2026-09-07T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"release","started_at":1788739200}}
+{"timestamp":"2026-09-07T00:00:00.001Z","type":"turn_context","payload":{"turn_id":"release","model":"example"}}
+{"timestamp":"2026-09-07T00:00:00.002Z","type":"event_msg","payload":{"type":"user_message","message":"Check the release 🧭"}}
+{"timestamp":"2026-09-07T00:00:00.600Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"aaaaaaaa-0000-4000-8000-000000000001","turn_id":"release","started_at_ms":1788739200200,"completed_at_ms":1788739200550,"item":{"type":"Reasoning","id":"plan","summary_text":["Compare independent checks."],"raw_content":[]}}}
+{"timestamp":"2026-09-07T00:00:00.700Z","type":"response_item","payload":{"type":"message","id":"update","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Running two checks."}]}}
+{"timestamp":"2026-09-07T00:00:00.701Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"release","item":{"type":"AgentMessage","id":"update","phase":"commentary","content":[{"type":"Text","text":"Running two checks."}]}}}
+{"timestamp":"2026-09-07T00:00:01.000Z","type":"response_item","payload":{"type":"function_call","name":"collaboration.spawn_agent","call_id":"spawn","arguments":"{\"task_name\":\"review\",\"message\":\"Run the checks.\"}"}}
+{"timestamp":"2026-09-07T00:00:01.200Z","type":"response_item","payload":{"type":"function_call_output","call_id":"spawn","output":"{\"agent_id\":\"aaaaaaaa-0000-4000-8000-000000000002\"}"}}
+{"timestamp":"2026-09-07T00:00:01.300Z","type":"response_item","payload":{"type":"function_call","name":"collaboration.spawn_agent","call_id":"audit","arguments":"{\"task_name\":\"audit\",\"message\":\"Check coverage.\"}"}}
+{"timestamp":"2026-09-07T00:00:01.500Z","type":"response_item","payload":{"type":"function_call_output","call_id":"audit","output":"{\"agent_id\":\"aaaaaaaa-0000-4000-8000-000000000003\"}"}}
+{"timestamp":"2026-09-07T00:00:01.600Z","type":"response_item","payload":{"type":"function_call","name":"collaboration.send_message","call_id":"send","arguments":"{\"target\":\"./review\",\"message\":\"Include lint.\"}"}}
+{"timestamp":"2026-09-07T00:00:01.900Z","type":"response_item","payload":{"type":"function_call_output","call_id":"send","output":"{\"ok\":true}"}}
+{"timestamp":"2026-09-07T00:00:02.000Z","type":"response_item","payload":{"type":"function_call","name":"collaboration.wait_agent","call_id":"timeout","arguments":"{\"targets\":[\"/root/audit\"]}"}}
+{"timestamp":"2026-09-07T00:00:03.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"timeout","output":"{\"timed_out\":true}"}}
+{"timestamp":"2026-09-07T00:00:03.000Z","type":"response_item","payload":{"type":"function_call","name":"collaboration.wait_agent","call_id":"join","arguments":"{\"targets\":[\"/root/review\"]}"}}
+{"timestamp":"2026-09-07T00:00:08.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"join","output":"{\"timed_out\":false,\"message\":\"Wait completed\"}"}}
+{"timestamp":"2026-09-07T00:00:08.950Z","type":"token_usage_record","payload":{"thread_id":"aaaaaaaa-0000-4000-8000-000000000001","turn_id":"release","response_id":"summary","model":"example","usage":{"input_tokens":3200,"cached_input_tokens":200,"output_tokens":110,"reasoning_output_tokens":10}}}
+{"timestamp":"2026-09-07T00:00:09.050Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"release","started_at_ms":1788739208100,"completed_at_ms":1788739209000,"item":{"type":"ContextCompaction","id":"compact"}}}
+{"timestamp":"2026-09-07T00:00:09.100Z","type":"compacted","payload":{"message":"2 checks, 1 failed","compaction_response_id":"summary","window_number":2,"replacement_history":[{"type":"function_call","name":"never_replay","call_id":"old","arguments":"{}"}]}}
+{"timestamp":"2026-09-07T00:00:10.000Z","type":"event_msg","payload":{"type":"agent_message","message":"Lint failed."}}
+{"timestamp":"2026-09-07T00:00:11.000Z","type":"event_msg","payload":{"type":"agent_message","phase":"final_answer","message":"Fix lint before release."}}
+{"timestamp":"2026-09-07T00:00:11.100Z","type":"token_usage_record","payload":{"thread_id":"aaaaaaaa-0000-4000-8000-000000000001","turn_id":"release","response_id":"answer","model":"example","usage":{"input_tokens":220,"output_tokens":30}}}
+{"timestamp":"2026-09-07T00:00:12.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"release","started_at":1788739200,"completed_at":1788739212,"duration_ms":11994,"time_to_first_token_ms":192}}

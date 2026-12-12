@@ -48,7 +48,7 @@ pub fn derive(session: &ParsedSession) -> Vec<LogEntry> {
         let role = match span.track.as_str() {
             "turns" | "usage" | "gap" => continue,
             "inference"
-                if span.call_id.is_some()
+                if span.source_line.is_some()
                     && span.output.as_ref().is_some_and(|text| !text.is_empty()) =>
             {
                 "assistant"

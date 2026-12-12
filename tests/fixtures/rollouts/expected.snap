@@ -1,0 +1,156 @@
+# Times in milliseconds from coordinator start. References use Agent/physical line/track.
+
+# sessions/rollout-coordinator.jsonl
+session | Coordinator | /root | Check the release 🧭 | example | 24 | - | ["Review","Audit"] | []
+turn | release | 0..12000 | complete | 4 | 24 | 11994 | 192
+span | 0..200 | Coordinator/-/gap | Unattributed | unattributed | {}
+span | 0..12000 | Coordinator/4/turns | Turn 1 | complete | {}
+span | 2 | Coordinator/4/messages | User message | complete | {}
+detail | {"prompt":"Check the release 🧭"}
+span | 200..550 | Coordinator/5/inference | Reasoning | complete | {"outputLine":5,"timingLine":5}
+detail | {"output":"{\n  \"id\": \"plan\",\n  \"raw_content\": [],\n  \"summary_text\": [\n    \"Compare independent checks.\"\n  ],\n  \"type\": \"Reasoning\"\n}"}
+span | 550..1000 | Coordinator/-/gap | Unattributed | unattributed | {}
+span | 700..701 | Coordinator/7/commentary | Commentary | complete | {"outputLine":7}
+detail | {"output":"Running two checks."}
+span | 1000..1200 | Coordinator/8/agent_dispatch | collaboration.spawn_agent | complete | {"outputLine":9}
+detail | {"code":"{\"task_name\":\"review\",\"message\":\"Run the checks.\"}","output":"{\"agent_id\":\"aaaaaaaa-0000-4000-8000-000000000002\"}"}
+span | 1200..1300 | Coordinator/-/gap | Unattributed | unattributed | {}
+span | 1300..1500 | Coordinator/10/agent_dispatch | collaboration.spawn_agent | complete | {"outputLine":11}
+detail | {"code":"{\"task_name\":\"audit\",\"message\":\"Check coverage.\"}","output":"{\"agent_id\":\"aaaaaaaa-0000-4000-8000-000000000003\"}"}
+span | 1500..1600 | Coordinator/-/gap | Unattributed | unattributed | {}
+span | 1600..1900 | Coordinator/12/agent_messages | collaboration.send_message | complete | {"outputLine":13}
+detail | {"code":"{\"target\":\"./review\",\"message\":\"Include lint.\"}","output":"{\"ok\":true}"}
+span | 1900..2000 | Coordinator/-/gap | Unattributed | unattributed | {}
+span | 2000..3000 | Coordinator/14/agent_wait | collaboration.wait_agent | complete | {"outputLine":15}
+detail | {"code":"{\"targets\":[\"/root/audit\"]}","output":"{\"timed_out\":true}"}
+span | 3000..8000 | Coordinator/16/agent_wait | collaboration.wait_agent | complete | {"outputLine":17}
+detail | {"code":"{\"targets\":[\"/root/review\"]}","output":"{\"timed_out\":false,\"message\":\"Wait completed\"}"}
+span | 8000..8100 | Coordinator/-/gap | Unattributed | unattributed | {}
+span | 8100..9000 | Coordinator/19/context | Compaction | complete | {"outputLine":19,"timingLine":19}
+detail | {}
+span | 8950 | Coordinator/18/usage | Compaction usage | recorded | {"usage":{"response":"summary","model":"example","input":3200,"cached":200,"output":110,"reasoning":10}}
+span | 9000..12000 | Coordinator/-/gap | Unattributed | unattributed | {}
+span | 9100 | Coordinator/20/context | Context compacted | complete | {"compactionResponseId":"summary","windowNumber":2}
+detail | {"output":"2 checks, 1 failed"}
+span | 10000 | Coordinator/21/assistant | Assistant message | complete | {}
+detail | {"output":"Lint failed."}
+span | 11000 | Coordinator/22/final | Final answer | complete | {}
+detail | {"output":"Fix lint before release."}
+span | 11100 | Coordinator/23/usage | Response usage | recorded | {"usage":{"response":"answer","model":"example","input":220,"cached":null,"output":30,"reasoning":null}}
+entry | 2 | Coordinator/4/messages | user | - | User message
+entry | 200 | Coordinator/5/inference | assistant | - | Reasoning
+entry | 700 | Coordinator/7/commentary | assistant | - | Commentary
+entry | 1000 | Coordinator/8/agent_dispatch | tool | call | collaboration.spawn_agent
+entry | 1200 | Coordinator/8/agent_dispatch | tool | result | collaboration.spawn_agent result
+entry | 1300 | Coordinator/10/agent_dispatch | tool | call | collaboration.spawn_agent
+entry | 1500 | Coordinator/10/agent_dispatch | tool | result | collaboration.spawn_agent result
+entry | 1600 | Coordinator/12/agent_messages | tool | call | collaboration.send_message
+entry | 1900 | Coordinator/12/agent_messages | tool | result | collaboration.send_message result
+entry | 2000 | Coordinator/14/agent_wait | tool | call | collaboration.wait_agent
+entry | 3000 | Coordinator/14/agent_wait | tool | result | collaboration.wait_agent result
+entry | 3000 | Coordinator/16/agent_wait | tool | call | collaboration.wait_agent
+entry | 8000 | Coordinator/16/agent_wait | tool | result | collaboration.wait_agent result
+entry | 8100 | Coordinator/19/context | system | - | Compaction
+entry | 9100 | Coordinator/20/context | system | - | Context compacted
+entry | 10000 | Coordinator/21/assistant | assistant | - | Assistant message
+entry | 11000 | Coordinator/22/final | assistant | - | Final answer
+
+# archived_sessions/rollout-review.jsonl
+session | Review | /root/review | Run the checks. | Unknown model | 10 | Coordinator | [] | []
+turn | review | 1100..7000 | complete | 3 | 10 | 5900 | -
+span | 1100..2500 | Review/-/gap | Unattributed | unattributed | {}
+span | 1100..7000 | Review/3/turns | Turn 1 | complete | {}
+span | 1110 | Review/3/messages | User message | complete | {}
+detail | {"prompt":"Run the checks."}
+span | 1750 | Review/4/agent_messages | Agent message received | complete | {}
+detail | {"output":"Include lint.","prompt":"Include lint."}
+span | 2500..6500 | Review/5/code | functions.exec | complete | {"outputLine":8}
+detail | {"code":"await Promise.all([tools.exec_command({cmd:'cargo test'}),tools.exec_command({cmd:'npm run lint'})])","args":"{\"code\":\"await Promise.all([tools.exec_command({cmd:'cargo test'}),tools.exec_command({cmd:'npm run lint'})])\"}","output":"One check failed."}
+span | 3100..6000 | Review/7/shell | CommandExecution | complete | {"outputLine":7,"timingLine":7,"parent":"Review/5/code","processState":"exited"}
+detail | {"code":"cargo test","output":"8 passed."}
+span | 4000..5000 | Review/6/shell | CommandExecution | error | {"outputLine":6,"timingLine":6,"parent":"Review/5/code","processState":"exited"}
+detail | {"code":"npm run lint","output":"Unexpected space on line 4."}
+span | 6500..7000 | Review/-/gap | Unattributed | unattributed | {}
+span | 6700 | Review/9/final | Final answer | complete | {}
+detail | {"output":"Lint failed."}
+entry | 1110 | Review/3/messages | user | - | User message
+entry | 1750 | Review/4/agent_messages | agent | - | Agent message received
+entry | 2500 | Review/5/code | tool | call | functions.exec
+entry | 3100 | Review/7/shell | tool | call | CommandExecution
+entry | 4000 | Review/6/shell | tool | call | CommandExecution
+entry | 5000 | Review/6/shell | tool | result | CommandExecution result
+entry | 6000 | Review/7/shell | tool | result | CommandExecution result
+entry | 6500 | Review/5/code | tool | result | functions.exec result
+entry | 6700 | Review/9/final | assistant | - | Final answer
+
+# sessions/rollout-audit.jsonl
+session | Audit | /root/audit | Check coverage. | Unknown model | 9 | Coordinator | [] | ["1 turns have no completion record; their durations stop at their last recorded activity."]
+turn | audit | 1400..3500 | running | 3 | - | - | -
+span | 1400..1600 | Audit/-/gap | Unattributed | unattributed | {}
+span | 1400..3500 | Audit/3/turns | Turn 1 | running | {}
+span | 1410 | Audit/3/messages | User message | complete | {}
+detail | {"prompt":"Check coverage."}
+span | 1500 | Audit/4/inference | Reasoning | complete | {}
+detail | {"output":"Check coverage before publishing."}
+span | 1600..2000 | Audit/5/shell | exec_command | complete | {"outputLine":6}
+detail | {"code":"npm test","args":"{\n  \"call_id\": \"legacy\",\n  \"command\": [\n    \"npm\",\n    \"test\"\n  ],\n  \"type\": \"exec_command_begin\"\n}","output":"OK"}
+span | 2000..2100 | Audit/-/gap | Unattributed | unattributed | {}
+span | 2100..2300 | Audit/7/shell | functions.exec_command | complete | {"outputLine":8,"processId":"41","processState":"running at return"}
+detail | {"code":"npm run coverage","args":"{\"cmd\":\"npm run coverage\"}","output":"Wall time: 0.2000 seconds\nProcess running with session ID 41\nOutput:\nCollecting coverage"}
+span | 2300..3500 | Audit/-/gap | Unattributed | unattributed | {}
+span | 3500 | Audit/9/shell | functions.write_stdin | incomplete | {"processId":"41"}
+detail | {"code":"{\"session_id\":41,\"chars\":\"\"}"}
+entry | 1410 | Audit/3/messages | user | - | User message
+entry | 1500 | Audit/4/inference | assistant | - | Reasoning
+entry | 1600 | Audit/5/shell | tool | call | exec_command
+entry | 2000 | Audit/5/shell | tool | result | exec_command result
+entry | 2100 | Audit/7/shell | tool | call | functions.exec_command
+entry | 2300 | Audit/7/shell | tool | result | functions.exec_command result
+entry | 3500 | Audit/9/shell | tool | call | functions.write_stdin
+
+# Graph
+concurrency | 3 | 5900
+link | spawn | Coordinator/8/agent_dispatch | Review/3/turns | 1000..1100 | timing
+link | spawn | Coordinator/10/agent_dispatch | Audit/3/turns | 1300..1400 | timing
+link | send | Coordinator/12/agent_messages | Review/4/agent_messages | 1600..1750 | timing
+link | wait | Review/3/turns | Coordinator/16/agent_wait | 7000..8000 | timing
+path | 12000 | 7450 | 4550
+segment | 0..200 | Coordinator/-/gap | Unattributed
+segment | 200..550 | Coordinator/5/inference | Reasoning
+segment | 550..1000 | Coordinator/-/gap | Unattributed
+segment | 1000..1200 | Coordinator/8/agent_dispatch | collaboration.spawn_agent
+segment | 1200..1300 | Coordinator/-/gap | Unattributed
+segment | 1300..1500 | Coordinator/10/agent_dispatch | collaboration.spawn_agent
+segment | 1500..1600 | Coordinator/-/gap | Unattributed
+segment | 1600..1900 | Coordinator/12/agent_messages | collaboration.send_message
+segment | 1900..2000 | Coordinator/-/gap | Unattributed
+segment | 2000..3000 | Coordinator/14/agent_wait | collaboration.wait_agent
+segment | 3000..3100 | Review/5/code | functions.exec
+segment | 3100..4000 | Review/7/shell | CommandExecution
+segment | 4000..5000 | Review/6/shell | CommandExecution
+segment | 5000..6000 | Review/7/shell | CommandExecution
+segment | 6000..6500 | Review/5/code | functions.exec
+segment | 6500..7000 | Review/-/gap | Unattributed
+segment | 7000..8000 | Coordinator/16/agent_wait | collaboration.wait_agent
+segment | 8000..8100 | Coordinator/-/gap | Unattributed
+segment | 8100..9000 | Coordinator/19/context | Compaction
+segment | 9000..12000 | Coordinator/-/gap | Unattributed
+stat | gap | Unattributed | 12 | 7450 | 3000
+stat | agent_wait | collaboration.wait_agent | 2 | 6000 | 5000
+stat | code | functions.exec | 1 | 4000 | 4000
+stat | shell | CommandExecution | 2 | 3900 | 2900
+stat | context | Compaction | 1 | 900 | 900
+stat | agent_dispatch | collaboration.spawn_agent | 2 | 400 | 200
+stat | shell | exec_command | 1 | 400 | 400
+stat | inference | Reasoning | 2 | 350 | 350
+stat | agent_messages | collaboration.send_message | 1 | 300 | 300
+stat | shell | functions.exec_command | 1 | 200 | 200
+stat | commentary | Commentary | 1 | 1 | 1
+stat | agent_messages | Agent message received | 1 | 0 | 0
+stat | assistant | Assistant message | 1 | 0 | 0
+stat | usage | Compaction usage | 1 | 0 | 0
+stat | context | Context compacted | 1 | 0 | 0
+stat | final | Final answer | 2 | 0 | 0
+stat | usage | Response usage | 1 | 0 | 0
+stat | messages | User message | 3 | 0 | 0
+stat | shell | functions.write_stdin | 1 | 0 | 0

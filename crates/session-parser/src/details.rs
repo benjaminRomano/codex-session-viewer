@@ -179,6 +179,22 @@ fn capture(result: &mut Details, captured: &CapturedRecord) {
     };
     let payload = record.get("payload").unwrap_or(record);
     let kind = s(payload, "type");
+    if s(record, "type") == "compacted" {
+        if !s(payload, "message").is_empty() {
+            result.output = Some(reader.text(payload, "message"));
+        }
+        result.has_more |= reader.has_more.get();
+        return;
+    }
+    if matches!(kind, "agent_reasoning" | "agent_reasoning_raw_content") {
+        result.output = Some(reader.text(payload, "text"));
+    }
+    if kind == "reasoning" {
+        let summary = reader.prompt(&payload["summary"]);
+        if !summary.is_empty() {
+            result.output = Some(summary);
+        }
+    }
     if matches!(
         kind,
         "function_call" | "custom_tool_call" | "local_shell_call"
@@ -317,7 +333,12 @@ fn capture(result: &mut Details, captured: &CapturedRecord) {
         } else if item.get("content").is_some() && s(item, "type") != "UserMessage" {
             result.output = Some(reader.prompt(&item["content"]));
         }
-        if s(item, "type") == "Reasoning" {
+        if s(item, "type") == "Reasoning"
+            && (result.output.is_none()
+                || ["summary_text", "raw_content"]
+                    .iter()
+                    .any(|key| item[*key].as_array().is_some_and(|parts| !parts.is_empty())))
+        {
             result.output = Some(reader.full(item));
         }
     }

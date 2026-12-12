@@ -487,6 +487,22 @@ test('turn timing and response usage remain independent evidence', async ({ page
   );
   await expect(page.locator('.span-detail')).toContainText('example-review');
   await expect(page.locator('.span-detail')).toContainText('request timing unavailable');
+  await page.mouse.click(
+    box.x + box.label + (box.plot * 13.7) / 16,
+    box.y + box.group + box.lane * 4.5,
+  );
+  const info = page.locator('.span-detail');
+  await expect(info).toContainText('Compaction usage');
+  await expect(info.locator('.usage-row').filter({ hasText: 'reasoning' })).toContainText('36');
+  await page.getByRole('button', { name: 'Thread', exact: true }).click();
+  await page.getByRole('button', { name: 'Context', exact: true }).click();
+  await expect(page.locator('.session-log')).toContainText('Review checkpoint.');
+  await page
+    .locator('[data-track="context"] .session-log-focus')
+    .filter({ hasText: 'Context compacted' })
+    .click();
+  await expect(info).toContainText('example-compaction');
+  await expect(info.locator('.output-block')).toContainText('Report the results.');
 });
 
 test('six-agent release workload links the recorded children, nested actions and blocking join', async ({

@@ -873,3 +873,141 @@ fn unified_exec_return_and_poll_do_not_fabricate_process_duration() {
         && s["startTime"] == find("launch")["endTime"]
         && s["endTime"] == find("poll")["startTime"]));
 }
+
+#[test]
+fn checkpoint_keeps_message_and_identifiers_without_attributing_previous_usage() {
+    let previous = json!({"thread_id":"root","turn_id":"turn-1","response_id":"old","usage":{"reasoning_output_tokens":210}});
+    let input = meta()
+        + &start()
+        + &record(2, "token_usage_record", previous.clone())
+        + &record(
+            3,
+            "compacted",
+            json!({"message":"Checkpoint","window_number":2,"compaction_response_id":"new","latest_token_usage_record":previous,"replacement_history":[{"type":"reasoning","summary":[{"type":"summary_text","text":"ignore"}]}]}),
+        )
+        + &record(
+            4,
+            "token_usage_record",
+            json!({"thread_id":"other","response_id":"new","usage":{"reasoning_output_tokens":150}}),
+        )
+        + &end();
+    let parsed: session_parser::ParsedSession =
+        serde_json::from_str(&parse_session(&input)).unwrap();
+    let marker = parsed.spans.iter().find(|s| s.track == "context").unwrap();
+    assert_eq!(marker.output.as_deref(), Some("Checkpoint"));
+    assert_eq!(marker.compaction_response_id.as_deref(), Some("new"));
+    assert_eq!(marker.window_number, Some(2));
+    assert_eq!(marker.start_time, marker.end_time);
+    assert_eq!(
+        parsed.spans.iter().filter(|s| s.track == "usage").count(),
+        1
+    );
+    assert!(parsed
+        .spans
+        .iter()
+        .all(|s| s.name != "Compaction usage" && s.track != "inference"));
+}
+
+#[test]
+fn legacy_and_response_summaries_are_recorded_instants_and_opaque_items_stay_hidden() {
+    let input = meta()
+        + &start()
+        + &record(
+            2,
+            "event_msg",
+            json!({"type":"agent_reasoning","text":"First summary"}),
+        )
+        + &record(
+            3,
+            "event_msg",
+            json!({"type":"agent_reasoning_raw_content","text":"Recorded text"}),
+        )
+        + &record(
+            4,
+            "response_item",
+            json!({"type":"reasoning","summary":[{"type":"summary_text","text":"Part A"},{"type":"summary_text","text":"Part B"}],"encrypted_content":"opaque"}),
+        )
+        + &record(
+            5,
+            "response_item",
+            json!({"type":"reasoning","summary":[],"encrypted_content":"opaque"}),
+        )
+        + &record(
+            6,
+            "response_item",
+            json!({"type":"compaction","encrypted_content":"opaque"}),
+        )
+        + &end();
+    let parsed: Value = serde_json::from_str(&parse_session(&input)).unwrap();
+    let spans: Vec<_> = parsed["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["track"] == "inference")
+        .collect();
+    assert_eq!(spans.len(), 3);
+    assert!(spans.iter().all(|s| s["startTime"] == s["endTime"]));
+    assert_eq!(spans[2]["output"], "Part A\nPart B");
+    assert_eq!(
+        parsed["logEntries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["title"] == "Reasoning")
+            .count(),
+        3
+    );
+    assert!(!parsed.to_string().contains("opaque"));
+}
+
+#[test]
+fn rich_reasoning_controls_timing_independent_of_record_order() {
+    let raw = record(
+        2,
+        "response_item",
+        json!({"type":"reasoning","id":"r","summary":[{"type":"summary_text","text":"Summary"}]}),
+    );
+    let rich = record(
+        5,
+        "event_msg",
+        json!({"type":"item_completed","turn_id":"turn-1","completed_at_ms":1788739204000u64,"item":{"type":"Reasoning","id":"r","summary_text":[]}}),
+    );
+    for pair in [raw.clone() + &rich, rich + &raw] {
+        let input = meta() + &start() + &pair + &end();
+        let parsed: session_parser::ParsedSession =
+            serde_json::from_str(&parse_session(&input)).unwrap();
+        let spans: Vec<_> = parsed
+            .spans
+            .iter()
+            .filter(|s| s.track == "inference")
+            .collect();
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].start_time, 1788739204000.);
+        assert_eq!(spans[0].end_time, spans[0].start_time);
+        assert_eq!(spans[0].output.as_deref(), Some("Summary"));
+    }
+}
+
+#[test]
+fn review_demo_distinguishes_compaction_lifecycle_checkpoint_and_usage() {
+    let input = include_str!("../../../public/demo/demo-review.jsonl");
+    let parsed: session_parser::ParsedSession =
+        serde_json::from_str(&parse_session(input)).unwrap();
+    let find = |name: &str| parsed.spans.iter().find(|s| s.name == name).unwrap();
+    let lifecycle = find("Compaction");
+    let checkpoint = find("Context compacted");
+    let usage = find("Compaction usage");
+    assert_eq!(lifecycle.track, "context");
+    assert_eq!(lifecycle.end_time - lifecycle.start_time, 2000.);
+    assert!(lifecycle.start_time < usage.start_time && usage.start_time < checkpoint.start_time);
+    assert!(checkpoint.start_time < lifecycle.end_time);
+    assert_eq!(checkpoint.start_time, checkpoint.end_time);
+    assert_eq!(usage.start_time, usage.end_time);
+    let accounting = usage.usage.as_ref().unwrap();
+    assert_eq!(accounting.reasoning, Some(36));
+    assert_eq!(
+        Some(&accounting.response),
+        checkpoint.compaction_response_id.as_ref()
+    );
+    assert!(find("Reasoning").end_time < lifecycle.start_time);
+}

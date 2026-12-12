@@ -104,6 +104,10 @@ pub struct Span {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<trace::Usage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_response_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_number: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing_line: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<f64>,
@@ -191,6 +195,9 @@ fn text_content(v: &Value) -> String {
         for item in items {
             if text.len() >= DETAIL_LIMIT {
                 break;
+            }
+            if s(item, "type") == "encrypted_content" {
+                continue;
             }
             let part = item.get("text").and_then(Value::as_str).unwrap_or("");
             if !part.is_empty() {
@@ -607,6 +614,7 @@ pub struct Engine {
     turns_by_id: HashMap<String, usize>,
     active_turn: Option<usize>,
     calls: HashMap<String, usize>,
+    reasoning: HashMap<String, usize>,
     call_kinds: HashMap<String, String>,
     child_ids: BTreeSet<String>,
     path_to_id: HashMap<String, String>,
@@ -656,6 +664,7 @@ impl Engine {
             turns_by_id: HashMap::new(),
             active_turn: None,
             calls: HashMap::new(),
+            reasoning: HashMap::new(),
             call_kinds: HashMap::new(),
             child_ids: BTreeSet::new(),
             path_to_id: HashMap::new(),
@@ -1070,10 +1079,22 @@ impl Engine {
             }
             "token_usage_record" if !self.metadata_only => self.usage(&v, time),
             "compacted" if !self.metadata_only => {
-                if let Some(id) = opt(&v, "compaction_response_id") {
-                    self.compactions.insert(id);
+                let compaction_response_id = opt(&v, "compaction_response_id");
+                if let Some(id) = &compaction_response_id {
+                    self.compactions.insert(id.clone());
                 }
-                self.instant("context", "Context compacted", time, None);
+                let message = s(&v, "message");
+                self.add(Span {
+                    track: "context".into(),
+                    name: "Context compacted".into(),
+                    status: "complete".into(),
+                    start_time: time,
+                    end_time: time,
+                    output: (!message.is_empty()).then(|| clip(message, DETAIL_LIMIT)),
+                    compaction_response_id,
+                    window_number: v["window_number"].as_u64(),
+                    ..Default::default()
+                });
             }
             _ => (),
         }
@@ -1392,6 +1413,35 @@ impl Engine {
             }
         }
         match kind {
+            "reasoning" => {
+                let summary = text_content(&v["summary"]);
+                if summary.is_empty() {
+                    return;
+                }
+                let id = s(v, "id");
+                if let Some(&index) = self.reasoning.get(id) {
+                    let span = &mut self.parsed.spans[index];
+                    if span.output.is_none() {
+                        span.output = Some(summary);
+                        span.output_line = Some(self.line_number);
+                    }
+                    return;
+                }
+                if let Some(index) = self.add(Span {
+                    track: "inference".into(),
+                    name: "Reasoning".into(),
+                    status: "recorded".into(),
+                    start_time: time,
+                    end_time: time,
+                    call_id: opt(v, "id"),
+                    output: Some(summary),
+                    ..Default::default()
+                }) {
+                    if !id.is_empty() {
+                        self.reasoning.insert(id.into(), index);
+                    }
+                }
+            }
             "function_call" | "custom_tool_call" | "local_shell_call" | "tool_search_call" => {
                 let name = if s(v, "name").is_empty() {
                     kind
@@ -1613,6 +1663,9 @@ impl Engine {
             "item_started" | "item_completed" => self.item(v, time),
             _ if kind.starts_with("collab_") => self.legacy_collab(v, time),
             _ if self.metadata_only => (),
+            "agent_reasoning" | "agent_reasoning_raw_content" if !s(v, "text").is_empty() => {
+                self.instant("inference", "Reasoning", time, Some(clip(s(v, "text"), DETAIL_LIMIT)));
+            }
             "agent_message" => self.instant(
                 "messages",
                 assistant_label(v),
@@ -1695,6 +1748,7 @@ impl Engine {
             "Extension" if !s(item, "kind").is_empty() => s(item, "kind"),
             "AgentMessage" => assistant_label(item),
             "UserMessage" => "User message",
+            "ContextCompaction" => "Compaction",
             _ => kind,
         };
         let args = item
@@ -1703,6 +1757,7 @@ impl Engine {
             .unwrap_or_else(|| item.get("command").map(detail).unwrap_or_default());
         let track = match kind {
             "Reasoning" => "inference",
+            "ContextCompaction" => "context",
             "AgentMessage" | "UserMessage" => "messages",
             "Extension" => {
                 if matches!(
@@ -1742,8 +1797,21 @@ impl Engine {
         } else {
             "complete"
         };
-        let index = if let Some(&index) = self.calls.get(id) {
+        let existing = if kind == "Reasoning" {
+            self.reasoning.get(id)
+        } else {
+            self.calls.get(id)
+        };
+        let index = if let Some(&index) = existing {
             let span = &mut self.parsed.spans[index];
+            // An earlier summary is evidence of text only. Never use its
+            // envelope timestamp as the start of a lifecycle interval.
+            if kind == "Reasoning" && span.status == "recorded" {
+                span.start_time = start;
+                span.output_line = span.source_line;
+                span.source_line = Some(self.line_number);
+                span.turn_id = opt(event, "turn_id").or_else(|| span.turn_id.take());
+            }
             if kind == "FunctionCallOutput" && span.timing_line.is_some() {
                 if failed {
                     span.status = "error".into()
@@ -1778,7 +1846,11 @@ impl Engine {
         };
         if let Some(index) = index {
             if !id.is_empty() {
-                self.calls.insert(id.into(), index);
+                if kind == "Reasoning" {
+                    self.reasoning.insert(id.into(), index);
+                } else {
+                    self.calls.insert(id.into(), index);
+                }
             }
             let span = &mut self.parsed.spans[index];
             if kind == "CommandExecution" {
@@ -1807,6 +1879,8 @@ impl Engine {
             if completed && event["completed_at_ms"].as_i64().is_some_and(|n| n > 0) {
                 span.timing_line = Some(self.line_number);
             }
+            let previous_reasoning =
+                (kind == "Reasoning").then(|| (span.output.take(), span.output_line));
             span.output = record_output(item)
                 .map(|output| clip(&output, DETAIL_LIMIT))
                 .or_else(|| {
@@ -1842,6 +1916,11 @@ impl Engine {
                 });
             }
             span.output_line = Some(self.line_number);
+            if let Some((Some(output), line)) = previous_reasoning.filter(|_| span.output.is_none())
+            {
+                span.output = Some(output);
+                span.output_line = line;
+            }
             if !args.is_empty() {
                 span.code = Some(
                     item["command"]

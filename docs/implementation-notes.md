@@ -2,6 +2,10 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## On-device grading
+
+The Chrome demo uses synthetic sessions and Apple's on-device model via a private socket. One threshold trial described five as less than four. Explanations now include independently measured totals. Use the deterministic rule for exact counts. Empty and incomplete inputs remain unscored. See [grader limitations and adapter contract](graders.md).
+
 ## Compaction and regression snapshots
 
 The [synthetic snapshot](trace-snapshots.md) runs in the existing WASM gate on PRs and main. Independent Rust assertions cover joins, partial histories and ordering. A one-millisecond intentional path change failed the comparison. Metadata version trace-v2-6 invalidates previous entries. [Compaction records](session-format.md) can establish a checkpoint, matched usage, or a timed lifecycle. Neither reasoning-token counts nor the checkpoint identify the compaction trigger.

@@ -84,7 +84,7 @@
   grid-template-columns: minmax(0, 1fr) auto 60px;
   align-items: center;
   gap: 10px;
-  height: 38px;
+  min-height: 38px;
   border-bottom: 1px solid #eef1f4;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -95,4 +95,77 @@
   text-overflow: ellipsis;
   text-align: left;
   padding-left: 2px;
+}
+.grade-distribution {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.grade-distribution button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  text-align: left;
+  padding: 8px;
+  color: #536272;
+  font-size: 12px;
+}
+.grade-distribution button[aria-pressed='true'] {
+  background: #e7f1fc;
+  border-color: #46749a;
+}
+.grade-distribution b {
+  color: #223446;
+  font-size: 14px;
+}
+.grade-distribution i {
+  grid-column: 1/-1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #e6ebf0;
+}
+.grade-distribution i span {
+  display: block;
+  height: 100%;
+  background: #308372;
+}
+.grade-distribution button:nth-child(1) i span {
+  background: #b54c41;
+}
+.grade-distribution button:nth-child(2) i span {
+  background: #d87e40;
+}
+.grade-distribution button:nth-child(3) i span {
+  background: #798eaa;
+}
+.grade-score {
+  border: 0;
+  gap: 3px;
+  padding: 6px 2px;
+  font-size: 12px;
+}
+.grade-score[aria-expanded='true'] {
+  background: #e6eff8;
+}
+.grade-score[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.grader-list > div {
+  row-gap: 0;
+  padding: 4px 0;
+}
+.grade-explanation {
+  grid-column: 1/-1;
+  background: #f2f6fa;
+  text-align: left;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+.grade-explanation p {
+  white-space: pre-line;
+  color: #283d51;
+  margin-bottom: 4px;
 }

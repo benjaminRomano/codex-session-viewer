@@ -1,5 +1,5 @@
 //! Optional local graders. The only persistent session data is a hashed
-//! snapshot identifier, a score and its timestamp. No raw input or response.
+//! snapshot identifier, score, short explanation and timestamp.
 use super::{invalid, stream, Catalog, Entry};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -63,6 +63,16 @@ fn init(db: &Connection) -> Result<()> {
       graded INTEGER NOT NULL DEFAULT(unixepoch()),
       PRIMARY KEY(grader,snapshot));",
     )?;
+    // Existing installations have numeric scores without explanations.
+    let tx = db.unchecked_transaction()?;
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('scores') WHERE name='explanation')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )? {
+        tx.execute_batch("ALTER TABLE scores ADD COLUMN explanation TEXT NOT NULL DEFAULT '';")?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -132,7 +142,7 @@ fn bridge() -> Option<PathBuf> {
 // Include the backend version so switching models can explicitly invalidate old scores.
 fn snapshot(entry: &Entry) -> Vec<u8> {
     let mut hash = Sha256::new();
-    hash.update(b"trace-rubric-v1");
+    hash.update(b"trace-rubric-v2");
     hash.update(entry.size.to_le_bytes());
     hash.update(
         entry
@@ -144,8 +154,11 @@ fn snapshot(entry: &Entry) -> Vec<u8> {
     );
     hash.update(entry.path.as_os_str().as_encoded_bytes());
     if let Some(path) = bridge() {
-        hash.update(path.as_os_str().as_encoded_bytes());
-        hash.update(env::var("VIEWER_GRADER_VERSION").unwrap_or_default());
+        let version = env::var("VIEWER_GRADER_VERSION").unwrap_or_default();
+        if !version.starts_with("apple-on-device-") {
+            hash.update(path.as_os_str().as_encoded_bytes());
+        }
+        hash.update(version);
     }
     hash.finalize().to_vec()
 }
@@ -164,18 +177,25 @@ fn list(db: &Connection, entries: &[Entry]) -> Result<Value> {
         .map(|(i, e)| (snapshot(e), i))
         .collect();
     let mut scores = Vec::new();
-    let mut stmt = db.prepare("SELECT grader,snapshot,score,graded FROM scores")?;
+    let mut stmt = db.prepare("SELECT grader,snapshot,score,graded,explanation FROM scores")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         if let Some(key) = keys.get(&row.get::<_, Vec<u8>>(1)?) {
-            scores.push(json!({"id":row.get::<_,i64>(0)?,"key":key,"score":row.get::<_,u8>(2)?,"graded":row.get::<_,i64>(3)?}));
+            scores.push(json!({"id":row.get::<_,i64>(0)?,"key":key,"score":row.get::<_,u8>(2)?,"graded":row.get::<_,i64>(3)?,"explanation":row.get::<_,String>(4)?}));
         }
     }
-    Ok(json!({"graders":graders,"scores":scores,"bridge":bridge().is_some()}))
+    Ok(
+        json!({"graders":graders,"scores":scores,"bridge":bridge().is_some(),"apple":env::var("VIEWER_GRADER_VERSION").is_ok_and(|s|s.starts_with("apple-on-device-"))}),
+    )
 }
 
-fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<u8> {
-    let operations = session
+struct Decision {
+    score: u8,
+    explanation: String,
+}
+
+fn operations(session: &ParsedSession) -> impl Iterator<Item = &session_parser::Span> {
+    session
         .spans
         .iter()
         // Message and reasoning records can also carry IDs. Only count tool tracks.
@@ -196,19 +216,47 @@ fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<u8> {
                         | "agent_messages"
                 )
                 && s.name != "Agent message received"
-        });
+        })
+}
+
+fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<Decision> {
+    let operations = operations(session);
     if kind == "literal" {
         let needle = prompt.to_lowercase();
+        let mut lines = Vec::new();
+        let mut total = 0;
         let count = operations
+            .inspect(|_| total += 1)
             .filter(|s| {
                 [Some(s.name.as_str()), s.code.as_deref(), s.args.as_deref()]
                     .into_iter()
                     .flatten()
                     .any(|part| part.to_lowercase().contains(&needle))
             })
-            .take(4)
+            .inspect(|span| {
+                if lines.len() < 6 {
+                    lines.push(span.source_line.unwrap_or_default().to_string());
+                }
+            })
             .count();
-        return Ok(5 - count as u8);
+        let mut explanation = format!("{count} of {total} tool calls matched.");
+        if count > 0 {
+            let prefix = if count > 6 {
+                "First matches on lines"
+            } else if count == 1 {
+                "Source line"
+            } else {
+                "Source lines"
+            };
+            explanation.push_str(&format!(" {prefix} {}.", lines.join(", ")));
+        }
+        if total == 0 {
+            return Err(invalid().into());
+        }
+        return Ok(Decision {
+            score: 5 - count.min(4) as u8,
+            explanation,
+        });
     }
     // Keep free-form messages, tool outputs, paths and arguments out of the adapter.
     // Send only bounded operation names/statuses in trace order, or reject oversized requests.
@@ -221,11 +269,29 @@ fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<u8> {
     if request.len() > 1024 * 1024 {
         return Err(invalid().into());
     }
-    ask(&bridge().ok_or_else(invalid)?, &request)
+    let mut result = ask(&bridge().ok_or_else(invalid)?, &request)?;
+    let mut tracks = std::collections::BTreeMap::new();
+    let mut errors = 0;
+    for span in self::operations(session) {
+        *tracks.entry(&span.track).or_insert(0usize) += 1;
+        errors += usize::from(span.status == "error");
+    }
+    let counts = tracks
+        .into_iter()
+        .map(|(track, count)| format!("{count} {track}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if result.explanation.is_empty() {
+        result.explanation = "Adapter supplied no explanation.".into();
+    }
+    result
+        .explanation
+        .push_str(&format!("\nRecorded calls · {counts} · {errors} errors"));
+    Ok(result)
 }
 
 #[cfg(unix)]
-fn ask(path: &Path, request: &[u8]) -> Result<u8> {
+fn ask(path: &Path, request: &[u8]) -> Result<Decision> {
     use std::{
         io::{BufReader, Write},
         os::unix::net::UnixStream,
@@ -241,21 +307,30 @@ fn ask(path: &Path, request: &[u8]) -> Result<u8> {
 }
 
 #[cfg(unix)]
-fn read_score(mut reader: impl std::io::BufRead) -> Result<u8> {
+fn read_score(mut reader: impl std::io::BufRead) -> Result<Decision> {
     let mut reply = String::new();
     reader.read_line(&mut reply)?;
     if reply.len() > 4096 || !reply.ends_with('\n') {
         return Err(invalid().into());
     }
-    let score = value(&serde_json::from_str(&reply)?, "score")?;
+    let result: Value = serde_json::from_str(&reply)?;
+    let score = value(&result, "score")?;
     if score > 5 {
         return Err(invalid().into());
     }
-    Ok(score as u8)
+    let explanation = if result.get("explanation").is_some() {
+        text(&result, "explanation", 1600)?.to_owned()
+    } else {
+        String::new()
+    };
+    Ok(Decision {
+        score: score as u8,
+        explanation,
+    })
 }
 
 #[cfg(not(unix))]
-fn ask(_: &Path, _: &[u8]) -> Result<u8> {
+fn ask(_: &Path, _: &[u8]) -> Result<Decision> {
     Err(invalid().into())
 }
 
@@ -269,15 +344,15 @@ fn run(db: &Connection, home: &Path, entry: &Entry, body: &Value) -> Result<Valu
     )?;
     let key = snapshot(entry);
     let file = entry.open(home)?;
-    if let Some(score) = db
+    if let Some((score, explanation)) = db
         .query_row(
-            "SELECT score FROM scores WHERE grader=? AND snapshot=?",
+            "SELECT score,explanation FROM scores WHERE grader=? AND snapshot=?",
             params![id, key],
-            |r| r.get::<_, u8>(0),
+            |r| Ok((r.get::<_, u8>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()?
     {
-        return Ok(json!({"score":score,"cached":true}));
+        return Ok(json!({"score":score,"explanation":explanation,"cached":true}));
     }
     let mut parser = Engine::new(false);
     stream(file.take(entry.size), |s| {
@@ -285,21 +360,24 @@ fn run(db: &Connection, home: &Path, entry: &Entry, body: &Value) -> Result<Valu
         true
     })?;
     let trace = parser.finish();
-    if trace.metadata.id != entry.meta.id
-        || trace.metadata.malformed_lines > 0
-        || trace.metadata.oversized_lines > 0
-    {
+    if trace.metadata.id != entry.meta.id {
         return Err(invalid().into());
     }
-    let score = evaluate(trace, &kind, &prompt)?;
+    if trace.metadata.malformed_lines > 0 || trace.metadata.oversized_lines > 0 {
+        return Ok(json!({"unavailable":"Incomplete"}));
+    }
+    if operations(trace).next().is_none() {
+        return Ok(json!({"unavailable":"No calls"}));
+    }
+    let Decision { score, explanation } = evaluate(trace, &kind, &prompt)?;
     let inserted = db.execute(
-        "INSERT INTO scores(grader,snapshot,score) SELECT id,?,? FROM graders WHERE id=? AND version=?",
-        params![key,score,id,version],
+        "INSERT INTO scores(grader,snapshot,score,explanation) SELECT id,?,?,? FROM graders WHERE id=? AND version=?",
+        params![key,score,explanation,id,version],
     )?;
     if inserted != 1 {
         return Err(invalid().into());
     }
-    Ok(json!({"score":score,"cached":false}))
+    Ok(json!({"score":score,"explanation":explanation,"cached":false}))
 }
 
 impl Catalog {
@@ -368,19 +446,37 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_existing_scores_once() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE scores(grader INTEGER, snapshot BLOB, score INTEGER, graded INTEGER);
+        INSERT INTO scores VALUES(1,X'00',4,10);",
+        )?;
+        init(&db)?;
+        init(&db)?;
+        let data: (u8, String) = db.query_row("SELECT score,explanation FROM scores", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+        assert_eq!(data, (4, String::new()));
+        Ok(())
+    }
+
+    #[test]
     fn score_cache_is_snapshot_scoped_and_edits_are_atomic() -> Result<()> {
         let (mut db, home, entry) = fixture()?;
         let create = json!({"name":"Find commands","kind":"literal","prompt":"RG --FILES"});
         let id = write(&mut db, &create)?["id"].clone();
         let mut body = json!({"id":id,"version":1});
-        assert_eq!(
-            run(&db, &home, &entry, &body)?,
-            json!({"score":4,"cached":false})
-        );
-        assert_eq!(
-            run(&db, &home, &entry, &body)?,
-            json!({"score":4,"cached":true})
-        );
+        let first = run(&db, &home, &entry, &body)?;
+        assert_eq!(first["score"], 4);
+        assert_eq!(first["cached"], false);
+        assert!(first["explanation"]
+            .as_str()
+            .unwrap()
+            .contains("Source line 5."));
+        let cached = run(&db, &home, &entry, &body)?;
+        assert_eq!(cached["cached"], true);
+        assert_eq!(cached["explanation"], first["explanation"]);
         let entries = std::slice::from_ref(&entry);
         assert_eq!(list(&db, entries)?["scores"][0]["score"], 4);
         let mut changed = entry.clone();
@@ -412,7 +508,7 @@ mod tests {
             .iter()
             .find(|s| s.call_id.as_deref() == Some("reply"))
             .expect("message with identifier");
-        assert_eq!(evaluate(trace, "literal", &message.name)?, 5);
+        assert!(evaluate(trace, "literal", &message.name).is_err());
         Ok(())
     }
 
@@ -435,7 +531,10 @@ mod tests {
             "\n{{bad"
         )?;
         let malformed = Entry::scan(&entry.path, None)?.0;
-        assert!(run(&db, &home, &malformed, &json!({"id":1,"version":1})).is_err());
+        assert_eq!(
+            run(&db, &home, &malformed, &json!({"id":1,"version":1}))?["unavailable"],
+            "Incomplete"
+        );
         assert_eq!(list(&db, &[malformed])?["scores"], json!([]));
         fs::remove_dir_all(home)?;
         Ok(())
@@ -447,8 +546,11 @@ mod tests {
         for reply in ["0", "6", "2.5", "\"4\"", "null"] {
             assert!(read_score(format!("{{\"score\":{reply}}}\n").as_bytes()).is_err());
         }
-        assert_eq!(read_score(&b"{\"score\":1}\n"[..])?, 1);
-        assert_eq!(read_score(&b"{\"score\":5}\n"[..])?, 5);
+        assert_eq!(read_score(&b"{\"score\":1}\n"[..])?.score, 1);
+        assert_eq!(read_score(&b"{\"score\":5}\n"[..])?.score, 5);
+        let response = read_score(&b"{\"score\":3,\"explanation\":\"Three retries.\"}\n"[..])?;
+        assert_eq!(response.explanation, "Three retries.");
+        assert!(read_score(&b"{\"score\":4,\"explanation\":false}\n"[..]).is_err());
         assert!(read_score(&b"{\"score\":5}"[..]).is_err());
         Ok(())
     }

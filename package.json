@@ -16,6 +16,8 @@
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "local:apple": "node scripts/apple-graders.mjs",
+    "demo:graders": "node scripts/demo-graders.mjs",
     "local": "cargo run --locked --release -p viewer-host --",
     "test:e2e": "npm run build:wasm && bash scripts/rust-command.sh build --locked -p session-parser --bin session-parser && playwright test",
     "bench:host": "cargo build --release --locked -p viewer-host && node scripts/bench-host.mjs",

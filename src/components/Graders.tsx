@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import type { LocalHost } from '../lib/local-host';
 import type { SessionEntry } from '../types';
 import './graders.css';
@@ -19,8 +19,9 @@ interface Grader {
 }
 interface Library {
   bridge: boolean;
+  apple: boolean;
   graders: Grader[];
-  scores: { id: number; key: number; score: number; graded: number }[];
+  scores: { id: number; key: number; score: number; graded: number; explanation: string }[];
 }
 const blank: Grader = { name: '', kind: 'literal', prompt: '' };
 const pageSize = 40;
@@ -43,6 +44,9 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
   const [selected, setSelected] = useState<number>();
   const [edit, setEdit] = useState<Grader>();
   const [query, setQuery] = useState('');
+  const [excluded, setExcluded] = useState(new Map<string, string>());
+  const [band, setBand] = useState<number>();
+  const [expanded, setExpanded] = useState<string>();
   const [low, setLow] = useState(false);
   const [page, setPage] = useState(0);
   const [progress, setProgress] = useState('');
@@ -76,21 +80,25 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
 
   const current = library?.graders.find((g) => g.id === selected);
   const scores = new Map(library?.scores.filter((r) => r.id === selected).map((r) => [r.key, r]));
+  const distribution = [0, 0, 0, 0, 0];
   const rows = sessions
     .flatMap((entry) => {
       const key = host.catalogKey(entry.path);
       if (key === undefined) return [];
       const result = scores.get(key);
-      if (low && (!result || result.score > 2)) return [];
+
       const title = entry.title || entry.agentName || entry.id;
       if (!title.toLowerCase().includes(query.trim().toLowerCase())) return [];
+      if (result) distribution[result.score - 1]++;
+      if ((low && (!result || result.score > 2)) || (band && result?.score !== band)) return [];
       return [{ entry, title, result }];
     })
     .sort(
       (a, b) =>
         (a.result?.score ?? 6) - (b.result?.score ?? 6) || b.entry.startTime - a.entry.startTime,
     );
-  const pending = rows.filter((r) => !r.result);
+  const graded = distribution.reduce((a, b) => a + b, 0);
+  const pending = rows.filter((r) => !r.result && !excluded.has(r.entry.path));
   const unavailable = current?.kind === 'prompt' && !library?.bridge;
   const busy = !!progress;
   const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
@@ -107,6 +115,8 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
       setEdit(data.graders.length ? undefined : blank);
       setDeleting(false);
       setPage(0);
+      setBand(undefined);
+      setExpanded(undefined);
       setLow(false);
     } catch {
       setError('Could not save. Reopen Graders to check for changes or shorten the prompt.');
@@ -124,18 +134,21 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
       setProgress(`Grading ${i + 1} / ${batch.length}`);
       try {
         const key = host.catalogKey(row.entry.path)!;
-        const { score } = await host.grader<{ score: number }>(
-          'run',
-          { id: current.id, version: current.version },
-          row.entry.path,
-        );
+        const reply = await host.grader<
+          { score: number; explanation: string } | { unavailable: string }
+        >('run', { id: current.id, version: current.version }, row.entry.path);
+        if ('unavailable' in reply) {
+          setExcluded((previous) => new Map(previous).set(row.entry.path, reply.unavailable));
+          continue;
+        }
+        const { score, explanation } = reply;
         setLibrary(
           (previous) =>
             previous && {
               ...previous,
               scores: [
                 ...previous.scores,
-                { id: current.id!, key, score, graded: Date.now() / 1000 },
+                { id: current.id!, key, score, explanation, graded: Date.now() / 1000 },
               ],
             },
         );
@@ -154,7 +167,7 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
     <dialog ref={dialog} className="graders" aria-label="Session graders" onCancel={close}>
       <div className="grader-line">
         <strong>Session graders</strong>
-        <small>Local experiment</small>
+        <small>{library?.apple ? 'Apple Intelligence · On device' : 'Local experiment'}</small>
         <button aria-label="Close graders" className="icon-button" onClick={close}>
           <X size={16} />
         </button>
@@ -185,7 +198,9 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                 onChange={(e) => setEdit({ ...edit, kind: e.target.value as Grader['kind'] })}
               >
                 <option value="literal">Local tool pattern</option>
-                <option value="prompt">Prompt via local adapter</option>
+                <option value="prompt">
+                  {library?.apple ? 'Prompt · Apple on device' : 'Prompt via local adapter'}
+                </option>
               </select>
             </label>
             <label>
@@ -206,7 +221,9 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
             <p>
               {edit.kind === 'literal'
                 ? 'Each matching tool call costs one point, down to 1/5. Matches ignore case and check tool names, code and argument previews.'
-                : 'The local adapter receives the rubric, turn count and tool names, tracks, statuses and line numbers. Only run with an adapter you trust.'}
+                : library?.apple
+                  ? 'The on-device model receives the rubric, turn count and call counts by tool, track and status. Describe how to rate those counts from 1 to 5. Model scores can be wrong.'
+                  : 'The local adapter receives the rubric, turn count and tool names, tracks, statuses and line numbers. Only run with an adapter you trust.'}
             </p>
             {edit.id && <p>Saving clears previous scores for this grader.</p>}
             <div className="grader-line">
@@ -234,6 +251,9 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                   value={selected}
                   onChange={(e) => {
                     setSelected(Number(e.target.value));
+                    setBand(undefined);
+                    setExpanded(undefined);
+                    setLow(false);
                     setDeleting(false);
                     setPage(0);
                     setError('');
@@ -275,14 +295,40 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
               <p className="grader-summary">
                 {current.kind === 'literal'
                   ? '5 minus matching calls, minimum 1'
-                  : 'Prompt · local adapter'}{' '}
+                  : library.apple
+                    ? 'On-device prompt'
+                    : 'Prompt · local adapter'}{' '}
                 · {current.prompt}
               </p>
               {unavailable && (
                 <p role="status">
-                  Prompt grading requires a local decisions adapter. Configure VIEWER_GRADER_SOCKET
-                  to enable it.
+                  Launch with <code>node scripts/apple-graders.mjs ~/.codex</code> on a Mac with
+                  Apple Intelligence, or configure VIEWER_GRADER_SOCKET.
                 </p>
+              )}
+              {graded > 0 && (
+                <div className="grade-distribution" role="group" aria-label="Filter by score">
+                  {distribution.map((count, index) => (
+                    <button
+                      type="button"
+                      key={index}
+                      aria-label={`Score ${index + 1}, ${count} sessions`}
+                      aria-pressed={band === index + 1}
+                      disabled={count === 0}
+                      onClick={() => {
+                        setLow(false);
+                        setPage(0);
+                        setBand(band === index + 1 ? undefined : index + 1);
+                      }}
+                    >
+                      <span>{index + 1} / 5</span>
+                      <b>{count}</b>
+                      <i>
+                        <span style={{ width: `${(100 * count) / graded}%` }} />
+                      </i>
+                    </button>
+                  ))}
+                </div>
               )}
               <div className="grader-line">
                 <input
@@ -292,6 +338,7 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value);
+                    setBand(undefined);
                     setPage(0);
                   }}
                 />
@@ -301,6 +348,7 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                     checked={low}
                     onChange={(e) => {
                       setLow(e.target.checked);
+                      setBand(undefined);
                       setPage(0);
                     }}
                   />{' '}
@@ -345,12 +393,19 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                       {new Date(entry.startTime).toLocaleDateString()}
                     </small>
                     {result ? (
-                      <strong
-                        title={new Date(result.graded * 1000).toLocaleString()}
-                        data-low={result.score <= 2}
+                      <button
+                        className="grade-score"
+                        title="Explain score"
+                        aria-expanded={entry.path === expanded}
+                        onClick={() =>
+                          setExpanded(entry.path === expanded ? undefined : entry.path)
+                        }
                       >
-                        {result.score} / 5
-                      </strong>
+                        <strong data-low={result.score <= 2}>{result.score} / 5</strong>
+                        <ChevronDown size={13} />
+                      </button>
+                    ) : excluded.has(entry.path) ? (
+                      <small>{excluded.get(entry.path)}</small>
                     ) : (
                       <button
                         disabled={busy || unavailable || deleting}
@@ -359,6 +414,17 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                         Grade
                       </button>
                     )}
+                    {result && entry.path === expanded && (
+                      <div className="grade-explanation">
+                        <p>{result.explanation || 'No explanation was saved with this score.'}</p>
+                        <small>
+                          {current.kind === 'prompt'
+                            ? 'Model assessment · Verify against the trace'
+                            : 'Pattern count'}{' '}
+                          · {new Date(result.graded * 1000).toLocaleString()}
+                        </small>
+                      </div>
+                    )}
                   </div>
                 ))}
                 {!rows.length && <p>No matching sessions</p>}
@@ -366,7 +432,9 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
               <div className="grader-line">
                 <small>
                   {rows.length ? start + 1 : 0}–{Math.min(start + pageSize, rows.length)} of{' '}
-                  {rows.length} · Lowest scores first
+                  {rows.length} · {graded} scored ·{' '}
+                  {excluded.size > 0 && `${excluded.size} skipped · `}{' '}
+                  {band ? `Score ${band}` : 'Lowest scores first'}
                 </small>
                 <button disabled={!start} onClick={() => setPage(Math.min(page, last) - 1)}>
                   Previous

@@ -27,7 +27,7 @@ const adapter = createServer((client) => {
     for (const action of body.actions)
       assert.deepEqual(Object.keys(action).sort(), ['line', 'name', 'status', 'track']);
     calls++;
-    client.end('{"score":2}\n');
+    client.end('{"score":2,"explanation":"Synthetic failures repeated."}\n');
   });
 });
 try {
@@ -78,6 +78,13 @@ try {
   await page.locator('.grader-list strong').nth(1).waitFor();
   await page.getByText('1 / 5', { exact: true }).first().waitFor();
   assert.equal(calls, 0);
+  await page.locator('.grade-score').first().click();
+  await page.getByText(/of .* tool calls matched/).waitFor();
+  await page.locator('.grade-distribution button').first().click();
+  assert.equal(
+    await page.locator('.grade-distribution button').first().getAttribute('aria-pressed'),
+    'true',
+  );
   await button('Edit').click();
   await page.getByLabel('Method').selectOption('prompt');
   await save('Prompt checks', 'Synthetic policy');
@@ -92,6 +99,8 @@ try {
   await button('Graders').click();
   await page.locator('.grader-list strong').nth(1).waitFor();
   assert.equal(calls, 2);
+  await page.locator('.grade-score').first().click();
+  await page.getByText(/Synthetic failures repeated/).waitFor();
   await button('Delete').click();
   await button('Delete grader and scores').click();
   await page.getByLabel('Name', { exact: true }).waitFor();

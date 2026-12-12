@@ -16,8 +16,8 @@ Treat shared rollouts as sensitive. A file can include prompts, paths, code and 
 - **Parallel work.** Each agent has tracks for recorded reasoning, response usage,
   commands, tool calls, code mode, delegation, messages and waits. The Messages
   row combines user, assistant, commentary and final-answer events. Code mode
-  shows recorded actions under their matching cells. Overlapping operations stack within
-  a single track. Failed spans carry a red × and retain recorded error output.
+  packs cells and matching actions into one async track. Overlaps use separate
+  layers and later spans reuse the first available space. Failed spans carry a red × and retain recorded error output.
 - **Communication.** Orange links connect dispatches and messages to their receiving
   agents. Show all links or just those connected to your selection.
 - **Thread** opens a full-page chronological feed for the entire scope. Filter by

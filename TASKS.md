@@ -9,7 +9,7 @@
 - [x] Add experimental local SQLite graders, batch scoring, cached results and tested prompt adapter. See [grader setup](docs/graders.md).
 - [ ] Direct Luna integration requires a verified local adapter and API contract. No session data goes to an external grader.
 - [x] Add explicit frontend CI steps, packaged-site Chrome verification and a combined release gate.
-- [x] Combine conversation phases into Messages, nest actions under Code mode and validate a large synthetic family against native Rust, WASM and Chrome.
+- [x] Combine conversation phases into Messages, combine actions and cells on one Code mode track and validate a large synthetic family against native Rust, WASM and Chrome.
 - [x] Verified fe2c51b on production. Track the next main verification, production deployment and live smoke check in [Actions](https://github.com/benjaminRomano/codex-session-viewer/actions/workflows/ci.yml).
 
 ## Feedback review
@@ -19,4 +19,5 @@
 - [x] Display compaction checkpoints and measured reasoning evidence. Verify native and WASM parsing against a committed family snapshot in CI.
 - [x] Demonstrate on-device prompt scoring with explanations, persisted results and corpus summaries. Keep private data local.
 - [x] Record synthetic-only Chrome walkthroughs and rerun quality and performance checks.
-- [ ] Verify the final inspector release through main CI and the live Chrome smoke test. Record the run and release SHA in the handoff.
+- [x] Remove the branch marks and subdivisions from Code mode. Let concurrent cells and actions share the same pool of layers.
+- [ ] Verify the final async track release through main CI and the live Chrome smoke test. Record the run and release SHA in the handoff.

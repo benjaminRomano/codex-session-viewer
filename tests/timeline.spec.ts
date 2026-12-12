@@ -87,6 +87,46 @@ test('canvas multiselection, highlighted code, area selection, and measurement',
   expect(errors).toEqual([]);
 });
 
+test('Code mode draws a continuous async track with independently selectable layers', async ({
+  page,
+}) => {
+  await openExample(page);
+  const box = await geometry(page);
+  const canvas = page.getByTestId('timeline-canvas');
+  const pixels = await canvas.evaluate(
+    (el, { lane, group }) => {
+      const c = el as HTMLCanvasElement;
+      const ctx = c.getContext('2d')!;
+      const pixel = (row: number) =>
+        Array.from(
+          ctx.getImageData(
+            Math.floor(18 * devicePixelRatio),
+            Math.floor((group + row * lane - 1) * devicePixelRatio),
+            1,
+            1,
+          ).data,
+        );
+      return [pixel(3.5), pixel(4), pixel(5), pixel(6)];
+    },
+    { lane: box.lane, group: box.group },
+  );
+  expect(pixels[1]).toEqual(pixels[0]);
+  expect(pixels[2]).toEqual(pixels[0]);
+  expect(pixels[3]).not.toEqual(pixels[0]);
+  for (const [row, expected] of [
+    [3, 'Promise.all'],
+    [4, 'npm run typecheck'],
+    [5, 'cargo test'],
+  ] as const) {
+    const point = box.at(21, row);
+    await page.mouse.click(point.x, point.y);
+    await expect(page.locator('.inspector .code-block')).toContainText(expected);
+  }
+  await page.keyboard.press('f');
+  await expect.poll(() => windowDuration(page)).toBeLessThan(6000);
+  await page.screenshot({ path: 'output/playwright/code-mode.png' });
+});
+
 test('Perfetto keyboard and pointer zoom, pan, fit, ruler, and shortcuts', async ({ page }) => {
   await openExample(page);
   await expect(page.locator('.timeline-toolbar')).toHaveCount(0);
@@ -407,6 +447,11 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
     bitmapHeight: (element as HTMLCanvasElement).height,
     dpr: devicePixelRatio,
   }));
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { timelineLabels: string[] }).timelineLabels),
+    )
+    .toEqual(['Commands']);
   expect(dimensions.cssHeight).toBeLessThan(760);
   expect(dimensions.bitmapHeight).toBeLessThanOrEqual(
     Math.ceil(dimensions.cssHeight * dimensions.dpr),
@@ -505,7 +550,7 @@ test('turn timing and response usage remain independent evidence', async ({ page
   await expect(info.locator('.output-block')).toContainText('Report the results.');
 });
 
-test('six-agent release workload links the recorded children, nested actions and blocking join', async ({
+test('six-agent release workload links the recorded children, layered actions and blocking join', async ({
   page,
 }) => {
   const { family } = await import('../scripts/trace-family.ts');

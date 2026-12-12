@@ -2,6 +2,14 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## One async track for Code mode
+
+Separate cell and action partitions wasted height when their respective peaks occurred at different times. The scene now places cells and matched actions in one partition and reuses the shallowest available layer. Width, time, identity and evidence come from the original spans. A synthetic overlap test needs three layers where the separate partitions needed four. The Chrome regression selects the wrapper and two concurrent commands at the same timestamp, checks the continuous label background, then zooms to the selected action.
+
+Centering a label across the full logical height hid it from the 3,000-way overlap test. Centering within the visible portion keeps one label on screen even during deep scrolling. The scene index and hit tests still use individual lanes. All 30 external Chrome cases passed, including scrolling to 20,000 px and resizing while inside a single track.
+
+A final isolated Chrome repeat using the inspector build and the same 58 files (436,114,025 bytes) yielded medians of 141.4 ms cold, 0.2 ms warm, 3.8 ms for the first small file, 88.8 ms for the first large file, below 0.1 ms on repeat, 0.6 ms for a late detail, 51.5 ms for the 22-agent graph, and 9.13 MB of main-thread JS heap. The disk walk took 8.87 ms. A separate run during recording and encoding yielded 179.7 ms cold. See the original comparison and measurement limits below.
+
 ## Inspector and release verification
 
 The path view uses Rust's observed and unattributed totals and the top twelve operation contributions. Selection and whole-trace statistics use independent sortable tables. Bars compare summed duration with the largest operation. Overlapping slices can add up to more than elapsed time. Strong vertical path lines obscured short work in the original capture, so only the horizontal contribution receives the full stroke.

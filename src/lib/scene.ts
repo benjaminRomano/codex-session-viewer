@@ -9,7 +9,7 @@ type Row = {
   label: string;
   agent: string;
   group: boolean;
-  nested?: boolean;
+  band?: { top: number; bottom: number };
   items: Span[];
   height: number;
 };
@@ -27,20 +27,18 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
     height += groupHeight;
     if (folded.has(agent)) continue;
     const buckets = new Map<string, Span[]>();
-    const children: Span[] = [];
     const cells = new Set(spans.filter((s) => s.track === 'code').map((s) => s.id));
     for (const span of spans) {
-      if (span.cellWindow && cells.has(span.cellWindow)) {
-        children.push(span);
-        continue;
-      }
-      const lane = ['assistant', 'final', 'commentary'].includes(span.track)
-        ? 'messages'
-        : span.track === 'skills'
-          ? 'shell'
-          : span.track === 'files' || span.track === 'web' || span.track === 'approval'
-            ? 'tools'
-            : span.track;
+      const lane =
+        span.cellWindow && cells.has(span.cellWindow)
+          ? 'code'
+          : ['assistant', 'final', 'commentary'].includes(span.track)
+            ? 'messages'
+            : span.track === 'skills'
+              ? 'shell'
+              : span.track === 'files' || span.track === 'web' || span.track === 'approval'
+                ? 'tools'
+                : span.track;
       const list = buckets.get(lane);
       if (list) list.push(span);
       else buckets.set(lane, [span]);
@@ -49,16 +47,16 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
       const items = buckets.get(track);
       if (!items) continue;
       tracks++;
-      let label = TRACK_LABELS[track];
-      const parents = partitionLanes(items);
-      const lanes = track === 'code' ? [...parents, ...partitionLanes(children)] : parents;
-      for (const [depth, lane] of lanes.entries()) {
+      const lanes = partitionLanes(items);
+      // One label and boundary per track. Depth only determines geometry and hit testing.
+      const band = { top: height, bottom: height + lanes.length * laneHeight };
+      for (const lane of lanes) {
         rows.push({
           agent,
           y: height,
-          label,
+          label: TRACK_LABELS[track],
           group: false,
-          nested: depth >= parents.length,
+          band,
           items: lane,
           height: laneHeight,
         });
@@ -66,7 +64,6 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
           index.set(span.id, { span, y: height + laneHeight / 2 });
           order.push(span);
         }
-        label = '';
         height += laneHeight;
       }
     }

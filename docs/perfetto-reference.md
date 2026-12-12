@@ -64,7 +64,7 @@ Codex track modeling, and layout code are original adaptations.
 ## Rendering cost
 
 Each agent is one group, named only by its agent name/path. Track intervals are sorted and partitioned using a
-min-heap in `O(n log n + n log k)`, where `k` is maximum overlap. Independent
+growing minimum tree of layer release times in `O(n log n + n log k)`, where `k` is maximum overlap. Independent
 overlaps get separate 22 px lanes within one logical track with one label and
 one bottom separator. Group headers are 22 px, and the label column is 150 px. Concurrent tool calls remain selectable.
 Positions are indexed by span ID for linked navigation.

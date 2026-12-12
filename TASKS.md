@@ -8,4 +8,6 @@
 - [x] Support active and archived folders, single or grouped file import and drop, and the authenticated native Rust catalog.
 - [x] Add experimental local SQLite graders, batch scoring, cached results and tested prompt adapter. See [grader setup](docs/graders.md).
 - [ ] Direct Luna integration requires a verified local adapter and API contract. No session data goes to an external grader.
+- [x] Add explicit frontend CI steps, packaged-site Chrome verification and a combined release gate.
+- [ ] Combine conversation phases into Messages, nest actions under Code mode and validate a large synthetic family against native Rust, WASM and Chrome.
 - [ ] Track the final main verification, production deployment and live smoke check in [Actions](https://github.com/benjaminRomano/codex-session-viewer/actions/workflows/ci.yml).

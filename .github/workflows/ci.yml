@@ -12,6 +12,7 @@ concurrency:
 jobs:
   engine:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -46,9 +47,16 @@ jobs:
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm run build
-      - run: npm run check:ts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run check:unused
+      - run: npm test
       - run: bash scripts/test-wasm.sh
       - run: npx playwright install --with-deps chrome
+      - name: Verify packaged static site in external Chrome
+        run: node scripts/check-static-viewer.mjs
+        timeout-minutes: 2
       - run: npm run test:e2e
       - run: npm run bench:browser
         timeout-minutes: 3
@@ -68,9 +76,21 @@ jobs:
           name: static-viewer
           path: dist/
           retention-days: 14
+  verified:
+    name: Release gate
+    if: always()
+    needs: [engine, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all platforms, browser tests and artifact checks
+        env:
+          ENGINE: ${{ needs.engine.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: test "$ENGINE" = success && test "$BROWSER" = success
   deploy:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: [engine, browser]
+    needs: verified
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:

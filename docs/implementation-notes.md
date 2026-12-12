@@ -2,6 +2,10 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## 2026-12-12 · Release verification
+
+PR #29 introduced the native and grader checks. A separate CI change makes lint, format, type, unused-code and frontend checks individually visible. Both Rust targets run to completion. The Release gate requires all platforms and browser verification. A new Chrome smoke test exercises the prepared static package with its own CSP and rewrites. Vite-only tests can miss errors in asset paths or deployment policy. Local packaged checks passed. The production flag exercises the live origin only after publication.
+
 ## 2026-12-12 · Trace workspace
 
 The new Rust projection, graph resolver and concurrency sweep feed a viewport-sized canvas, virtual inspection tables and per-agent Thread mode. The native host is a second file provider. The rewrite retains compatible JSONL framing, historical adapters, detail paging, permissions, the virtual log feed, Perfetto ports and the verified static publication pipeline. Earlier entries below document previous behavior.

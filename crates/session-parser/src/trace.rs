@@ -213,3 +213,37 @@ fn cell_windows(spans: &mut [Span]) {
         }
     }
 }
+
+// Unified exec returns before its process exits. Do not bridge the time
+// between the response and a later poll or read markers inside user output.
+pub(super) fn process_header(span: &mut Span, text: &str) {
+    let mut lines = text.lines().take(8).peekable();
+    if lines
+        .peek()
+        .is_some_and(|line| line.starts_with("Chunk ID: "))
+    {
+        lines.next();
+    }
+    if !lines
+        .next()
+        .is_some_and(|line| line.starts_with("Wall time: "))
+    {
+        return;
+    }
+    let Some(header) = lines.next() else { return };
+    if !lines.any(|line| line == "Output:") {
+        return;
+    }
+    if let Some(id) = header
+        .strip_prefix("Process running with session ID ")
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        span.process_id = Some(id.to_string());
+        span.process_state = Some("running at return".into());
+    } else if header
+        .strip_prefix("Process exited with code ")
+        .is_some_and(|v| v.parse::<i32>().is_ok())
+    {
+        span.process_state = Some("exited".into());
+    }
+}

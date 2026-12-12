@@ -29,7 +29,7 @@ export const TRACK_LABELS: Record<TrackKind, string> = {
   shell: 'Commands',
   files: 'Files / patches',
   skills: 'Skill reads',
-  code: 'Code cells',
+  code: 'Code mode',
   agent_dispatch: 'Agent dispatch',
   agent_wait: 'Agent wait',
   agent_messages: 'Agent communication',
@@ -37,7 +37,7 @@ export const TRACK_LABELS: Record<TrackKind, string> = {
   web: 'Web / media',
   approval: 'Approvals / input',
   context: 'Context',
-  messages: 'User input',
+  messages: 'Messages',
   commentary: 'Commentary',
   assistant: 'Assistant',
   final: 'Final answer',
@@ -86,6 +86,8 @@ export interface Turn {
 }
 export interface Span {
   cellWindow?: string;
+  processId?: string;
+  processState?: string;
   timingLine?: number;
   elapsedMs?: number;
   usage?: {

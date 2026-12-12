@@ -1,9 +1,4 @@
-import {
-  formatDuration,
-  normalizeCriticalSegments,
-  sliceColor,
-  type CriticalSegmentRange,
-} from './perfetto';
+import { formatDuration, sliceColor, type CriticalSegmentRange } from './perfetto';
 import { labelWidth as left, type scene, visit } from './scene';
 import type { Flow, Span, TimeRange } from '../types';
 import type { EngineAnalysis } from './engine';
@@ -119,12 +114,20 @@ export function paint(
     if (row.group) c.fillText(folded.has(row.agent) ? '▸' : '▾', 8, mid);
     if (row.label) label(c, row.label, row.group ? 22 : 12, mid, left - 29);
     if (row.group) continue;
+    if (row.nested) {
+      c.fillStyle = '#f1f6fb';
+      c.fillRect(left, y, plot, row.height - 1);
+      c.fillStyle = '#adc1d6';
+      c.fillRect(18, y, 1, row.height / 2);
+      c.fillRect(18, mid, 8, 1);
+    }
     c.fillStyle = '#e8eef3';
     for (const px of ticks) c.fillRect(px, y, 1, row.height);
     c.save();
     c.beginPath();
     c.rect(left, y, plot, row.height);
     c.clip();
+    const failures: number[] = [];
     visit(row, view, (span: Span) => {
       const on = selected.has(span.id) || highlight === span.id;
       const color = sliceColor(span.name);
@@ -148,22 +151,23 @@ export function paint(
           span.name.replace(/^(functions|collaboration)\./, '');
         label(c, name, tx, mid, available);
       }
-      if (['error', 'failed'].includes(span.status)) {
-        const cx = Math.max(l + 5, end - 6);
-        c.fillStyle = '#cf2029';
-        c.beginPath();
-        c.arc(cx, mid, 6, 0, 2 * Math.PI);
-        c.fill();
-        c.lineWidth = 1.6;
-        c.strokeStyle = '#fff';
-        c.beginPath();
-        for (const k of [-1, 1]) {
-          c.moveTo(cx - 2.6, mid - k * 2.6);
-          c.lineTo(cx + 2.6, mid + k * 2.6);
-        }
-        c.stroke();
-      }
+      if (['error', 'failed'].includes(span.status)) failures.push(Math.max(l + 5, end - 6));
     });
+    // Draw after ordinary slices so subpixel neighbors cannot cover the cross.
+    for (const cx of failures) {
+      c.fillStyle = '#cf2029';
+      c.beginPath();
+      c.arc(cx, mid, 6, 0, 2 * Math.PI);
+      c.fill();
+      c.lineWidth = 1.6;
+      c.strokeStyle = '#fff';
+      c.beginPath();
+      for (const k of [-1, 1]) {
+        c.moveTo(cx - 2.6, mid - k * 2.6);
+        c.lineTo(cx + 2.6, mid + k * 2.6);
+      }
+      c.stroke();
+    }
     c.restore();
   }
   c.fillStyle = '#cad4df';
@@ -205,13 +209,21 @@ export function paint(
   c.lineWidth = 3;
   c.beginPath();
   let last: number | undefined;
-  for (const seg of normalizeCriticalSegments(path, bounds)) {
+  let lastWidth = 0;
+  for (const seg of path) {
+    if (seg.end < view.start) continue;
+    if (seg.start > view.end) break;
     const point = layout.index.get(seg.spanId);
     if (!point) continue;
     const y = point.y - top + 8;
-    if (last === seg.start) c.lineTo(x(seg.start), y);
-    else c.moveTo(x(seg.start), y);
-    c.lineTo(x(seg.end), y);
+    // Preserve horizontal coverage. Suppress dense vertical connectors that
+    // would otherwise turn parallel work into a solid rectangle at low zoom.
+    const px = x(seg.start),
+      right = x(seg.end);
+    if (last === seg.start && (lastWidth >= 3 || right - px >= 3)) c.lineTo(px, y);
+    else c.moveTo(px, y);
+    c.lineTo(right, y);
+    lastWidth = right - px;
     last = seg.end;
   }
   c.stroke();

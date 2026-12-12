@@ -9,6 +9,7 @@ type Row = {
   label: string;
   agent: string;
   group: boolean;
+  nested?: boolean;
   items: Span[];
   height: number;
 };
@@ -26,9 +27,16 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
     height += groupHeight;
     if (folded.has(agent)) continue;
     const buckets = new Map<string, Span[]>();
+    const children: Span[] = [];
+    const cells = new Set(spans.filter((s) => s.track === 'code').map((s) => s.id));
     for (const span of spans) {
-      const lane =
-        span.track === 'skills'
+      if (span.cellWindow && cells.has(span.cellWindow)) {
+        children.push(span);
+        continue;
+      }
+      const lane = ['assistant', 'final', 'commentary'].includes(span.track)
+        ? 'messages'
+        : span.track === 'skills'
           ? 'shell'
           : span.track === 'files' || span.track === 'web' || span.track === 'approval'
             ? 'tools'
@@ -42,8 +50,18 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
       if (!items) continue;
       tracks++;
       let label = TRACK_LABELS[track];
-      for (const lane of partitionLanes(items)) {
-        rows.push({ agent, y: height, label, group: false, items: lane, height: laneHeight });
+      const parents = partitionLanes(items);
+      const lanes = track === 'code' ? [...parents, ...partitionLanes(children)] : parents;
+      for (const [depth, lane] of lanes.entries()) {
+        rows.push({
+          agent,
+          y: height,
+          label,
+          group: false,
+          nested: depth >= parents.length,
+          items: lane,
+          height: laneHeight,
+        });
         for (const span of lane) {
           index.set(span.id, { span, y: height + laneHeight / 2 });
           order.push(span);

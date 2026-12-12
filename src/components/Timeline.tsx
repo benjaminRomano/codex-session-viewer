@@ -12,6 +12,7 @@ import type { Flow, ParsedSession, TimeRange, Span } from '../types';
 import type { EngineAnalysis } from '../lib/engine';
 import {
   attachKeyboardNavigation,
+  normalizeCriticalSegments,
   fitRange,
   focusRange,
   zoomRange,
@@ -56,6 +57,10 @@ export function Timeline(p: Props) {
   const bounds = useMemo(
     () => ({ start: range.start, end: Math.max(range.start + 1, range.end) }),
     [range.start, range.end],
+  );
+  const path = useMemo(
+    () => normalizeCriticalSegments(p.criticalSegments, bounds),
+    [p.criticalSegments, bounds],
   );
   const [view, setView] = useState(bounds);
   const [folded, fold] = useState(() => new Set<string>());
@@ -115,7 +120,7 @@ export function Timeline(p: Props) {
         ids,
         p.highlightedId,
         links,
-        p.criticalSegments,
+        path,
         parallelism,
         folded,
         p.measurement,
@@ -130,7 +135,7 @@ export function Timeline(p: Props) {
     ids,
     p.highlightedId,
     links,
-    p.criticalSegments,
+    path,
     parallelism,
     folded,
     p.measurement,

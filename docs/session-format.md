@@ -120,6 +120,8 @@ The recorder timestamp is a write observation. Turn start and completion fields 
 
 A delegated action can carry an independent `exec-UUID`. A same-turn timed action contained by a unique active code wrapper may reference it via `cellWindow`. This is temporal evidence only. Overlapping active cells, waits, incomplete wrappers and actions outside the wrapper may remain unlinked. Submitted source is never interpreted as an execution inventory.
 
+The [unified exec output header](https://github.com/openai/codex/blob/d2843febf99d23ee3974a2bad7e995a72ba6c4cb/codex-rs/core/src/tools/context.rs) can report a running session ID or exit status before the output delimiter. A returned launch can leave its process active. The viewer exposes the recorded process ID and return state on shell calls and polls. A matching ID on a subsequent poll does not establish an intervening process duration. Text after the output delimiter cannot supply that state.
+
 ## Agent graph and history
 
 Child lineage is read from `session_meta.parent_thread_id` or `source.subagent.thread_spawn.parent_thread_id`. Canonical `agent_path` is retained separately from the nickname. A `forked_from_id` alone is not a spawned-child relationship.

@@ -14,7 +14,9 @@ Treat shared rollouts as sensitive. A file can include prompts, paths, code and 
   model, turn count and descendants, then focus on a whole session, one turn or
   a particular agent.
 - **Parallel work.** Each agent has tracks for recorded reasoning, response usage,
-  commands, tool calls, code cells, delegation, messages and waits. Overlapping operations stack within
+  commands, tool calls, code mode, delegation, messages and waits. The Messages
+  row combines user, assistant, commentary and final-answer events. Code mode
+  shows recorded actions under their matching cells. Overlapping operations stack within
   a single track. Failed spans carry a red × and retain recorded error output.
 - **Communication.** Orange links connect dispatches and messages to their receiving
   agents. Show all links or just those connected to your selection.
@@ -97,6 +99,19 @@ Select a thread to replace the session list with its agent tree and turn control
 **All sessions** closes the trace and returns to the list. Collapse the sidebar or
 resize/collapse the bottom dock for more timeline space. Descendants load
 independently and automatically, including files in the archive.
+
+## Large synthetic example
+
+Run `node scripts/trace-family.ts --write-example` with the pinned Node version.
+Open the printed directory as a Codex folder. The six files include an archived
+agent, an interrupted agent and 600 parallel command batches on each of four
+workers. The generator writes synthetic records only and runs no sample commands.
+
+Select the first Code mode cell around 7 seconds and press F to inspect a failed
+nested command. The launch and later poll have the same process ID. Only their
+observed intervals are timed. Press C to follow the blocking path through Review
+and back to the coordinator at 190 seconds. The first wait times out and has no
+completion link. The automated contract uses the same generator.
 
 ## Timeline controls
 

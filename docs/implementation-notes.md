@@ -2,6 +2,14 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## 2026-12-12 · Large trace specification
+
+Refetched [Codex d2843fe](https://github.com/openai/codex/tree/d2843febf99d23ee3974a2bad7e995a72ba6c4cb/codex-rs). Only two TUI files changed from 48056df. Rechecked [turn items](https://github.com/openai/codex/blob/d2843febf99d23ee3974a2bad7e995a72ba6c4cb/codex-rs/protocol/src/items.rs), the [protocol](https://github.com/openai/codex/blob/d2843febf99d23ee3974a2bad7e995a72ba6c4cb/codex-rs/protocol/src/protocol.rs), persistence policy and command result formatting.
+
+`scripts/trace-family.ts` builds a synthetic six-file family using a subset of fields relevant to the viewer. It exercises trace parsing, not server-side replay. The shared test runs native Rust and streaming WASM, compares metadata and traces, and checks 4,802 child actions, 26 errors, one unfinished child, five spawns, a delivered message and a successful join. The 200-second path covers the interval once, including a timeout and a final handoff at 190 seconds. Chrome selects a failed nested command, focuses it, visits the child from the virtualized path table and inspects the received message in Thread view.
+
+Earlier layouts split conversation phases and showed child actions as unrelated commands. The scene index now groups messages and nests time-matched operations under Code mode. Sorting loaded agents by start time removes worker-completion order from the layout. Dense path connectors initially obscured the action lanes. Subpixel transitions now retain horizontal coverage while skipping short vertical connectors. Failure marks draw after adjacent fills. The parser cache revision changed for recorded process state.
+
 ## 2026-12-12 · Release verification
 
 PR #29 introduced the native and grader checks. A separate CI change makes lint, format, type, unused-code and frontend checks individually visible. Both Rust targets run to completion. The Release gate requires all platforms and browser verification. A new Chrome smoke test exercises the prepared static package with its own CSP and rewrites. Vite-only tests can miss errors in asset paths or deployment policy. Local packaged checks passed. The production flag exercises the live origin only after publication.

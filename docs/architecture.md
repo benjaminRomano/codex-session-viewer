@@ -72,7 +72,7 @@ The current inventory assumes one plain `.jsonl` rollout per individual thread. 
 
 ## Track model
 
-Each agent has one group. Code cells sit above commands and tool calls. Shell skill reads share the command track. Files, media and approvals share the tool track. The engine retains their categories for aggregation. Turn lifecycle, user input, commentary, final answers, recorded reasoning, accounting, context and agent interactions remain distinct. Empty rows disappear. Overlaps stack without duplicate labels.
+Each agent has one group. Code cells sit above commands and tool calls. Shell skill reads share the command track. Files, media and approvals share the tool track. The engine retains their categories for aggregation. A single Messages track combines user input, commentary, assistant and final-answer phases. Code mode retains its wrappers and stacks matching actions in sublanes. Unmatched commands and tool calls keep their own tracks. Turn lifecycle, recorded reasoning, accounting, context and agent interactions remain distinct. Empty rows disappear. Overlaps stack without duplicate labels.
 
 `Workspace` scopes the timeline, virtual tables and per-agent Thread view. `scene.ts` indexes lanes and `paint.ts` draws only the visible viewport. The analysis worker receives the complete loaded cohort after graph loading settles. Selection messages use Rust log references. Summary runs the Rust analysis on only selected spans. Area selection skips unattributed time, which remains individually inspectable.
 

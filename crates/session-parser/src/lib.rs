@@ -98,6 +98,10 @@ pub struct Span {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cell_window: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<trace::Usage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing_line: Option<usize>,
@@ -1430,6 +1434,11 @@ impl Engine {
                     end_time: time,
                     status: "incomplete".into(),
                     call_id: (!id.is_empty()).then(|| id.into()),
+                    process_id: if normalized(name) == "write_stdin" {
+                        obj["session_id"].as_u64().map(|id| id.to_string())
+                    } else {
+                        None
+                    },
                     code: Some(clip(&code, DETAIL_LIMIT)),
                     language: Some(
                         if track == "code" && !cell_wait {
@@ -1474,6 +1483,14 @@ impl Engine {
                         .as_str()
                         .and_then(|text| serde_json::from_str::<Value>(text).ok())
                         .unwrap_or_else(|| output.clone());
+                    if matches!(
+                        normalized(&span.name).as_str(),
+                        "exec_command" | "write_stdin"
+                    ) {
+                        if let Some(text) = decoded.as_str() {
+                            trace::process_header(span, text);
+                        }
+                    }
                     span.status = if span.status == "error" || output_failed(&decoded) {
                         "error"
                     } else {
@@ -1764,6 +1781,14 @@ impl Engine {
                 self.calls.insert(id.into(), index);
             }
             let span = &mut self.parsed.spans[index];
+            if kind == "CommandExecution" {
+                if let Some(process) = opt(item, "process_id") {
+                    span.process_id = Some(process);
+                }
+                if item["exit_code"].is_i64() {
+                    span.process_state = Some("exited".into());
+                }
+            }
             if kind == "AgentMessage" && span.track == "messages" {
                 if name != "Assistant message" || span.name.is_empty() {
                     span.name = name.into();

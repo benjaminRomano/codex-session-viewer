@@ -851,3 +851,25 @@ fn code_cells_keep_recorded_actions_but_leave_ambiguous_parentage_open() {
     assert!(commands[1..].iter().all(|s| s["cellWindow"].is_null()));
     assert!(!spans.iter().any(|s| s["name"] == "never_called"));
 }
+
+#[test]
+fn unified_exec_return_and_poll_do_not_fabricate_process_duration() {
+    let input=meta()+&start()
+      +&call(2,"launch","functions.exec_command",json!({"cmd":"cargo test","yield_time_ms":1}))
+      +&output(3,"launch",json!("Chunk ID: abc\nWall time: 0.0500 seconds\nProcess running with session ID 37\nOutput:\nProcess exited with code 1"))
+      +&call(7,"poll","functions.write_stdin",json!({"session_id":37,"chars":""}))
+      +&output(8,"poll",json!("Wall time: 0.2000 seconds\nProcess exited with code 1\nOutput:\nProcess running with session ID 81"))
+      +&end();
+    let parsed: Value = serde_json::from_str(&parse_session(&input)).unwrap();
+    let spans = parsed["spans"].as_array().unwrap();
+    let find = |id: &str| spans.iter().find(|s| s["callId"] == id).unwrap();
+    assert_eq!(find("launch")["status"], "complete");
+    assert_eq!(find("launch")["processState"], "running at return");
+    assert_eq!(find("launch")["processId"], "37");
+    assert_eq!(find("poll")["processId"], "37");
+    assert_eq!(find("poll")["status"], "error");
+    assert_eq!(find("poll")["processState"], "exited");
+    assert!(spans.iter().any(|s| s["track"] == "gap"
+        && s["startTime"] == find("launch")["endTime"]
+        && s["endTime"] == find("poll")["startTime"]));
+}

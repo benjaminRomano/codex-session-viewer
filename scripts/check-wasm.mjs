@@ -693,3 +693,56 @@ for (;;) {
 assert.ok(searchOffset > 0);
 assert.equal(reconstructedQuery, searchQuery);
 console.log('Displayed web-search projection reconstructs across native/WASM pages.');
+
+// Cross-runtime specification for a complete six-file workload. Validate
+// independent clocks and expected graph structure in addition to parity.
+const { family, thread, epoch, cells } = await import('./trace-family.ts');
+const workload = family().map((text) => {
+  const scanner = new SessionParser();
+  const bytes = new TextEncoder().encode(text);
+  for (let offset = 0; offset < bytes.length; offset += 8191)
+    scanner.push_bytes(bytes.subarray(offset, offset + 8191));
+  const trace = JSON.parse(scanner.finish());
+  scanner.free();
+  assert.deepEqual(trace, native(text));
+  assert.deepEqual(trace.metadata, JSON.parse(scan_metadata(text)));
+  return trace;
+});
+assert.equal(workload[0].metadata.childIds.length, 5);
+assert.equal(workload[5].turns[0].status, 'running');
+assert.equal(workload[5].spans.find((s) => s.callId === 'unpaired').status, 'incomplete');
+const actions = workload.flatMap((s) => s.spans);
+assert.equal(actions.filter((s) => s.cellWindow).length, 8 * cells + 2);
+assert.equal(actions.filter((s) => s.status === 'error').length, 26);
+assert.equal(actions.find((s) => s.callId === 'launch').processState, 'running at return');
+assert.equal(actions.find((s) => s.callId === 'poll').processState, 'exited');
+assert.ok(!actions.some((s) => s.callId === 'history'));
+const payload = JSON.stringify(workload);
+const result = JSON.parse(analyze_sessions(payload, thread(0), epoch, epoch + 200000));
+assert.deepEqual(
+  result,
+  native(payload, ['--analyze', thread(0), String(epoch), String(epoch + 200000)]),
+);
+assert.equal(result.parallelism.peak, 6);
+assert.deepEqual(
+  result.flows.map((f) => f.kind),
+  ['spawn', 'spawn', 'spawn', 'spawn', 'spawn', 'send', 'wait'],
+);
+assert.equal(result.path.total, 200000);
+assert.equal(result.path.observed + result.path.inferred, 200000);
+let cursor = epoch;
+for (const segment of result.path.segments) {
+  assert.equal(segment.start, cursor);
+  assert.ok(segment.duration > 0);
+  cursor = segment.end;
+}
+assert.equal(cursor, epoch + 200000);
+const at = (ms) =>
+  result.path.segments.find((s) => s.start <= epoch + ms && s.end > epoch + ms).span;
+assert.equal(at(12500).callId, 'timeout');
+assert.equal(at(15500).sessionId, thread(4));
+assert.equal(at(186000).callId, 'last');
+assert.equal(at(190500).callId, 'join');
+console.log(
+  'Large synthetic family passed · native/WASM traces, metadata, process state, 7 links, 6 agents and contiguous 200 s path.',
+);

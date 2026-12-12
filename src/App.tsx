@@ -390,7 +390,14 @@ export default function App() {
   }
   function updateGraph(next: SessionGraph) {
     setGraph(next);
-    setSessions([...next.sessions.values()]);
+    setSessions(
+      [...next.sessions.values()].sort(
+        (a, b) =>
+          Number(b.metadata.id === next.rootId) - Number(a.metadata.id === next.rootId) ||
+          a.metadata.startTime - b.metadata.startTime ||
+          a.metadata.id.localeCompare(b.metadata.id),
+      ),
+    );
     if (next.complete && Object.keys(next.errors).length) {
       const message = Object.values(next.errors)[0];
       setError(

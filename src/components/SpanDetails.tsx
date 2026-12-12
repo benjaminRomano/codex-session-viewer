@@ -185,6 +185,15 @@ export function SpanDetails({
                 <dd>{formatDuration(span.elapsedMs)}</dd>
               </>
             )}
+            {span.processId && (
+              <>
+                <dt>Process</dt>
+                <dd>
+                  {span.processId}
+                  {span.processState ? ' · ' + span.processState : ''}
+                </dd>
+              </>
+            )}
             <dt>Duration</dt>
             <dd>{formatDuration(span.endTime - span.startTime)}</dd>
             {span.track === 'turns' && turn?.durationMs != null && (

@@ -2,6 +2,10 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## Dense command selections
+
+In the six-agent Chrome workload, selecting the 4,802 commands in Statistics expanded every mark to 12 px plus a dark outline. The repeated outlines covered the command colors. In a group, spans shorter than 12 px now keep their ordinary display width and selected Perfetto color. The focused item and individual selections keep the larger outline. Chrome reported only 1,001 pixels within two RGB units of the expected selection color before the change. The regression requires over 5,000 at the desktop test size and checks the selected count. Failure markers still render last.
+
 ## Directory listing under storage pressure
 
 `npm run bench:catalog` creates 2,000 tiny synthetic rollouts split between active and archived directories in an isolated Chrome origin-private filesystem. It includes enumeration, file snapshots, Rust/WASM worker reads, sorting and localStorage writes. It excludes fixture creation and React rendering. Cold starts with empty metadata in a new store, warm refreshes the same open directory. Neither measurement flushes OS disk caches. Medians of three paired trials on this development machine follow.

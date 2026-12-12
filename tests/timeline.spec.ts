@@ -607,6 +607,31 @@ test('six-agent release workload links the recorded children, layered actions an
   await last.click();
   await expect(page.locator('.critical-content .span-detail')).toContainText('npm run verify');
   await page.screenshot({ path: 'output/playwright/six-agent-path.png' });
+  await page.getByRole('button', { name: 'Statistics', exact: true }).click();
+  await page.locator('.stats-table tr').filter({ hasText: 'CommandExecution' }).click();
+  await expect(page.locator('.details-tabs .active')).toHaveText('Selection (4802)');
+  await expect(page.locator('.spans-table')).toBeVisible();
+  // A dense selection used to paint over every short slice with the navy outline.
+  // On the first worker's command lanes the interior must retain the slice hue.
+  const { sliceColor } = await import('../src/lib/perfetto');
+  const rgb = sliceColor('CommandExecution').variant.match(/\d+/g)!.map(Number);
+  const colored = await canvas.evaluate((el, [r, g, b]) => {
+    const canvas = el as HTMLCanvasElement;
+    const c = canvas.getContext('2d')!;
+    const data = c.getImageData(0, 0, canvas.width, canvas.height).data;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (
+        Math.abs(data[i] - r) <= 2 &&
+        Math.abs(data[i + 1] - g) <= 2 &&
+        Math.abs(data[i + 2] - b) <= 2
+      )
+        count++;
+    }
+    return count;
+  }, rgb);
+  expect(colored).toBeGreaterThan(5000);
+  await page.screenshot({ path: 'output/playwright/dense-selection.png' });
   await page.getByRole('button', { name: 'Thread', exact: true }).click();
   await page.locator('.agent-scope-row').filter({ hasText: 'Review' }).click();
   await expect(page.locator('.thread-view')).toContainText('Check lint failure');

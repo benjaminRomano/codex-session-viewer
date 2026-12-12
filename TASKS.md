@@ -17,5 +17,5 @@
 - [x] Remove the concurrent turns strip. Move the combined session log out of the dock into Thread, with per-agent filtering, category filters and preview search.
 - [ ] Improve the selection, critical path and statistics views. Keep underlying messages and measured duration visible.
 - [x] Display compaction checkpoints and measured reasoning evidence. Verify native and WASM parsing against a committed family snapshot in CI.
-- [ ] Demonstrate on-device prompt scoring with explanations, persisted results and corpus summaries. Keep private data local.
+- [x] Demonstrate on-device prompt scoring with explanations, persisted results and corpus summaries. Keep private data local.
 - [ ] Record synthetic-only Chrome walkthroughs, rerun quality and performance checks, verify merged main and production.

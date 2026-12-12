@@ -97,11 +97,14 @@ export function paint(
       const color = sliceColor(span.name);
       const start = x(span.startTime),
         end = x(span.endTime);
-      const w = Math.max(on ? 12 : 2, end - start),
+      // In a dense multi-selection expanded outlines would cover nearby slices.
+      // Keep each short interval at its ordinary width with Perfetto's selected hue.
+      const outline = on && (selected.size <= 1 || highlight === span.id || end - start >= 12);
+      const w = Math.max(outline ? 12 : 2, end - start),
         l = start - (w - (end - start)) / 2;
       c.fillStyle = on ? color.variant : span.track === 'gap' ? '#e3e9ee' : color.base;
       c.fillRect(l, y + 2, w, row.height - 4);
-      if (on) {
+      if (outline) {
         c.strokeStyle = '#101722';
         c.lineWidth = 2;
         c.strokeRect(l - 1, y + 1, w + 2, row.height - 2);

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { scene } from '../src/lib/scene';
 import type { ParsedSession, Span, TrackKind } from '../src/types';
 
-it('keeps four message phases on one logical row and nests concurrent actions below their cell', () => {
+it('keeps four message phases on one logical row and packs cells and actions into one async track', () => {
   const span = (
     track: TrackKind,
     id: string,
@@ -28,25 +28,32 @@ it('keeps four message phases on one logical row and nests concurrent actions be
       span('code', 'cell', 3, 10),
       span('shell', 'build', 4, 7, 'cell'),
       span('tools', 'lint', 5, 8, 'cell'),
+      // Overlap between wrappers ends before actions reach peak concurrency.
+      span('code', 'second', 9, 11),
+      span('code', 'third', 11, 12),
       span('assistant', 'reply', 11),
       span('final', 'answer', 12),
       span('shell', 'other', 13, 14),
     ],
   } as ParsedSession;
   const layout = scene([trace], new Set());
-  expect(layout.rows.map((r) => r.label)).toEqual([
+  expect(layout.rows.filter((r) => !r.band || r.y === r.band.top).map((r) => r.label)).toEqual([
     'Main agent',
     'Messages',
     'Code mode',
-    '',
-    '',
     'Commands',
   ]);
   expect(layout.rows[1].items.map((s) => s.id)).toEqual(['user', 'update', 'reply', 'answer']);
-  expect(layout.rows.filter((r) => r.nested).flatMap((r) => r.items.map((s) => s.id))).toEqual([
-    'build',
-    'lint',
+  const code = layout.rows.slice(2, 5);
+  expect(new Set(code.map((r) => r.band)).size).toBe(1);
+  expect(code.map((r) => r.items.map((s) => s.id))).toEqual([
+    ['cell', 'third'],
+    ['build', 'second'],
+    ['lint'],
   ]);
+  for (const row of code)
+    for (let i = 1; i < row.items.length; i++)
+      expect(row.items[i].startTime).toBeGreaterThanOrEqual(row.items[i - 1].endTime);
   expect(layout.index.size).toBe(trace.spans.length);
   expect(layout.tracks).toBe(3);
 });

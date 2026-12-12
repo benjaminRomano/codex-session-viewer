@@ -124,39 +124,31 @@ export function formatDuration(ms: number): string {
 export function partitionLanes(spans: Span[]): Span[][] {
   const sorted = [...spans].sort((a, b) => a.startTime - b.startTime || b.endTime - a.endTime);
   const lanes: Span[][] = [];
-  const heap: { end: number; lane: number }[] = [];
-  const push = (value: { end: number; lane: number }) => {
-    heap.push(value);
-    let i = heap.length - 1;
-    while (i > 0) {
-      const parent = (i - 1) >>> 1;
-      if (heap[parent].end <= value.end) break;
-      heap[i] = heap[parent];
-      i = parent;
-    }
-    heap[i] = value;
-  };
-  const pop = () => {
-    const root = heap[0];
-    const last = heap.pop()!;
-    if (heap.length) {
-      let i = 0;
-      while (i * 2 + 1 < heap.length) {
-        let child = i * 2 + 1;
-        if (child + 1 < heap.length && heap[child + 1].end < heap[child].end) child++;
-        if (heap[child].end >= last.end) break;
-        heap[i] = heap[child];
-        i = child;
-      }
-      heap[i] = last;
-    }
-    return root;
-  };
+  // A minimum tree locates the shallowest free lane without a linear scan.
+  // Its leaves are release times. Grow with peak concurrency, not trace length.
+  let capacity = 1;
+  let ends = new Float64Array(2).fill(-Infinity);
   for (const span of sorted) {
-    const lane = heap.length && heap[0].end <= span.startTime ? pop().lane : lanes.length;
+    if (ends[1] > span.startTime) {
+      const next = new Float64Array(capacity * 4).fill(-Infinity);
+      next.set(ends.subarray(capacity), capacity * 2);
+      capacity *= 2;
+      ends = next;
+      for (let i = capacity - 1; i > 0; i--) ends[i] = Math.min(ends[2 * i], ends[2 * i + 1]);
+    }
+    let node = 1;
+    while (node < capacity) {
+      node *= 2;
+      if (ends[node] > span.startTime) node++;
+    }
+    const lane = node - capacity;
     if (lane === lanes.length) lanes.push([]);
     lanes[lane].push(span);
-    push({ lane, end: Math.max(span.startTime + 0.001, span.endTime) });
+    ends[node] = Math.max(span.startTime + 0.001, span.endTime);
+    while (node > 1) {
+      node >>>= 1;
+      ends[node] = Math.min(ends[2 * node], ends[2 * node + 1]);
+    }
   }
   return lanes;
 }

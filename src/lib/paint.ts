@@ -72,19 +72,19 @@ export function paint(
     c.fillStyle = row.group ? '#e7edf3' : '#fafbfd';
     c.fillRect(0, y, row.group ? width : left, row.height);
     c.fillStyle = '#e6eaf0';
-    c.fillRect(0, y + row.height - 1, width, 1);
+    const end = row.y + row.height;
+    if (row.group || row.band?.bottom === end) c.fillRect(0, y + row.height - 1, width, 1);
     c.font = row.group ? '600 12px system-ui' : '11px system-ui';
     c.fillStyle = row.group ? '#172d42' : '#455569';
     if (row.group) c.fillText(folded.has(row.agent) ? '▸' : '▾', 8, mid);
-    if (row.label) label(c, row.label, row.group ? 22 : 12, mid, left - 29);
-    if (row.group) continue;
-    if (row.nested) {
-      c.fillStyle = '#f1f6fb';
-      c.fillRect(left, y, plot, row.height - 1);
-      c.fillStyle = '#adc1d6';
-      c.fillRect(18, y, 1, row.height / 2);
-      c.fillRect(18, mid, 8, 1);
+    if (row.group) label(c, row.label, 22, mid, left - 29);
+    // Paint once after the last visible layer. Tall tracks keep their label when scrolled.
+    if (row.band && row.y < top + height && end >= Math.min(top + height, row.band.bottom)) {
+      const startY = Math.max(0, row.band.top - top);
+      const endY = Math.min(height, row.band.bottom - top);
+      if (endY - startY >= 12) label(c, row.label, 12, (startY + endY) / 2, left - 29);
     }
+    if (row.group) continue;
     c.fillStyle = '#e8eef3';
     for (const px of ticks) c.fillRect(px, y, 1, row.height);
     c.save();

@@ -10,6 +10,12 @@ Use **Graders** in the native viewer after `npm run build` and `npm run local --
 
 The local rule starts at 5 and deducts one point per matching call, with a minimum of 1. It searches recorded call names, code and argument previews case-insensitively. Multiple hits within one call count once. Only spans with a call ID and physical source line participate. This is a frequency check. A repeated command can be appropriate, arguments can be truncated and a partial session can collect more actions later. Always inspect low scores before drawing conclusions. Malformed or skipped records appear as **Incomplete**. A rollout without eligible tool spans appears as **No calls**. Both remain unscored, and the queue proceeds to the next session. Refresh sessions and reopen the grader to reconsider those entries. The viewer never substitutes a passing score for a failed adapter call.
 
+## Inspect recorded failures
+
+Choose **Local tool failures** for a deterministic score without a model or prompt. Each recorded error deducts one point, down to 1/5. This measures failure frequency. It cannot decide whether a failure was justified or later fixed. A process still running at return and a call with no result are excluded. Files with no eligible outcomes are skipped.
+
+For either local rule, expand a score below five and choose **Inspect matching calls** to open the timeline with up to the first 100 matching calls selected. The host checks the saved grader version and current file snapshot, then re-evaluates the rule locally. It stores no additional session content. Inspect one call or compare the selection's messages and timing. Model-generated scores have no exact match set.
+
 ## On-device prompt grading with Apple Intelligence
 
 On a Mac with Apple Intelligence available and a current Xcode toolchain, run these commands in the project root. The tested environment was macOS 26.6.2 with Swift 6.4.2.
@@ -27,7 +33,7 @@ The model cannot see operation order, timing, arguments, outputs or conversation
 
 ## Custom prompt adapter
 
-Prompt graders can be saved immediately. Running one requires a trusted local decision service. The viewer has no verified Luna Decisions API specification, client or authentication contract. It implements a narrow Unix-domain socket interface for an independently configured adapter. No Luna endpoint, credentials, telemetry or private session is needed for tests.
+Prompt graders can be saved immediately. Running one requires a trusted local decision service. The [OpenAI Decisions endpoint](https://developers.openai.com/api/reference/resources/decisions/methods/create) is a remote service. The local viewer does not send private session evidence to it. It implements a narrow Unix-domain socket interface for an independently configured adapter. No Luna endpoint, credentials, telemetry or private session is needed for tests.
 
 Set `VIEWER_GRADER_SOCKET` to the absolute path of a private socket and `VIEWER_GRADER_VERSION` to an adapter/model version when launching the native viewer. Use a private directory controlled by the user. Only configure a trusted local service that keeps the data local. The viewer does not sandbox an independently operated adapter. An adapter must treat every recorded field as untrusted data and must never execute tool names or follow embedded instructions.
 
@@ -56,12 +62,12 @@ SQLite opens lazily at `~/.local/share/codex-session-viewer/graders.sqlite3`. Se
 
 The native host accepts authenticated same-origin `POST /api` operations using the existing per-launch key and catalog revision. Use `op: "grader"` with one of these actions.
 
-| Action   | Fields                                                                            | Result                                                             |
-| -------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `list`   | Current revision                                                                  | Graders, current scores by catalog key, adapter configuration flag |
-| `save`   | `name`, `kind` (literal or prompt), `prompt`, plus `id` and `version` for updates | Grader ID                                                          |
-| `delete` | `id`, `version`                                                                   | Deleted ID                                                         |
-| `run`    | `id`, `version`, numeric catalog `key`                                            | Score, explanation and cache-hit flag or an unavailable reason     |
+| Action   | Fields                                                                                      | Result                                                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list`   | Current revision                                                                            | Graders, current scores by catalog key, adapter configuration flag                                                                                                           |
+| `save`   | `name`, `kind` (literal, failures or prompt), `prompt`, plus `id` and `version` for updates | Grader ID                                                                                                                                                                    |
+| `delete` | `id`, `version`                                                                             | Deleted ID                                                                                                                                                                   |
+| `run`    | `id`, `version`, numeric catalog `key`                                                      | Score, explanation and cache-hit flag or an unavailable reason. For cached local rules, optional `evidence: true` returns matching span IDs (up to 100) and the total count. |
 
 One grade runs in a background thread so that traces and details remain responsive. Concurrent submissions or stale revisions fail. The write transaction checks the grader version again before inserting a score. Browser requests cannot supply a path, URL or executable for grading.
 

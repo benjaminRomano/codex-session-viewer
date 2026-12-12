@@ -7,7 +7,7 @@
 - [x] Group commands and tool calls. Show individual recorded code-cell actions with timing provenance. Support selection-specific operations, messages and aggregate summaries.
 - [x] Support active and archived folders, single or grouped file import and drop, and the authenticated native Rust catalog.
 - [x] Add experimental local SQLite graders, batch scoring, cached results and tested prompt adapter. See [grader setup](docs/graders.md).
-- [ ] Direct Luna integration requires a verified local adapter and API contract. No session data goes to an external grader.
+- [ ] The Decisions API contract is documented. Live Luna scoring remains blocked by the depleted credit balance. No session data goes to an external grader.
 - [x] Add explicit frontend CI steps, packaged-site Chrome verification and a combined release gate.
 - [x] Combine conversation phases into Messages, combine actions and cells on one Code mode track and validate a large synthetic family against native Rust, WASM and Chrome.
 - [x] Verified fe2c51b on production. Track the next main verification, production deployment and live smoke check in [Actions](https://github.com/benjaminRomano/codex-session-viewer/actions/workflows/ci.yml).
@@ -22,4 +22,5 @@
 - [x] Remove the branch marks and subdivisions from Code mode. Let concurrent cells and actions share the same pool of layers.
 - [x] Verified [the async track deployment](https://github.com/benjaminRomano/codex-session-viewer/actions/runs/49025275831) at e8f3109 in live Chrome.
 - [x] Inspect clipped path contributions and jump from statistics to matching spans. Reveal folded agents on linked navigation.
-- [ ] Improve offline grading and verify the next main deployment in Chrome.
+- [x] Count observed tool failures offline and jump from cached rule scores to matching spans.
+- [ ] Reduce large-directory listing overhead and verify the next main deployment in Chrome.

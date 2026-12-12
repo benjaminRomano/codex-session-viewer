@@ -8,13 +8,13 @@ import './graders.css';
 interface Props {
   host: LocalHost;
   sessions: SessionEntry[];
-  onOpen: (id: string) => void;
+  onOpen: (id: string, matches?: string[]) => void;
 }
 interface Grader {
   id?: number;
   version?: number;
   name: string;
-  kind: 'literal' | 'prompt';
+  kind: 'literal' | 'prompt' | 'failures';
   prompt: string;
 }
 interface Library {
@@ -104,6 +104,30 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
   const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const start = Math.min(page, last) * pageSize;
 
+  async function inspectMatches(entry: SessionEntry) {
+    if (!current || current.kind === 'prompt') return;
+    stopped.current = false;
+    setProgress('Finding matching calls…');
+    setError('');
+    try {
+      const result = await host.grader<{ ids: string[]; total: number }>(
+        'run',
+        { id: current.id, version: current.version, evidence: true },
+        entry.path,
+      );
+      if (stopped.current) return;
+      if (!result.ids?.length) throw Error();
+      close();
+      onOpen(entry.id, result.ids);
+    } catch {
+      setError(
+        'Could not match this score to the current snapshot. Refresh the catalog and reopen Graders.',
+      );
+    } finally {
+      setProgress('');
+    }
+  }
+
   async function write(action: 'save' | 'delete', grader: Grader) {
     setProgress('Saving…');
     setError('');
@@ -111,6 +135,7 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
       const { id } = await host.grader<{ id: number }>(action, grader);
       const data = await host.grader<Library>('list');
       setLibrary(data);
+      setExcluded(new Map());
       setSelected(action === 'save' ? id : data.graders[0]?.id);
       setEdit(data.graders.length ? undefined : blank);
       setDeleting(false);
@@ -198,39 +223,46 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                 onChange={(e) => setEdit({ ...edit, kind: e.target.value as Grader['kind'] })}
               >
                 <option value="literal">Local tool pattern</option>
+                <option value="failures">Local tool failures</option>
                 <option value="prompt">
                   {library?.apple ? 'Prompt · Apple on device' : 'Prompt via local adapter'}
                 </option>
               </select>
             </label>
-            <label>
-              {edit.kind === 'literal' ? 'Text to match' : 'Grading prompt'}
-              <textarea
-                required
-                maxLength={3000}
-                rows={edit.kind === 'literal' ? 2 : 5}
-                value={edit.prompt}
-                onChange={(e) => setEdit({ ...edit, prompt: e.target.value })}
-                placeholder={
-                  edit.kind === 'literal'
-                    ? 'adb shell'
-                    : 'Score from 1 (poor) to 5 (excellent). Describe your criteria…'
-                }
-              />
-            </label>
+            {edit.kind !== 'failures' && (
+              <label>
+                {edit.kind === 'literal' ? 'Text to match' : 'Grading prompt'}
+                <textarea
+                  required
+                  maxLength={3000}
+                  rows={edit.kind === 'literal' ? 2 : 5}
+                  value={edit.prompt}
+                  onChange={(e) => setEdit({ ...edit, prompt: e.target.value })}
+                  placeholder={
+                    edit.kind === 'literal'
+                      ? 'adb shell'
+                      : 'Score from 1 (poor) to 5 (excellent). Describe your criteria…'
+                  }
+                />
+              </label>
+            )}
             <p>
-              {edit.kind === 'literal'
-                ? 'Each matching tool call costs one point, down to 1/5. Matches ignore case and check tool names, code and argument previews.'
-                : library?.apple
-                  ? 'The on-device model receives the rubric, turn count and call counts by tool, track and status. Describe how to rate those counts from 1 to 5. Model scores can be wrong.'
-                  : 'The local adapter receives the rubric, turn count and tool names, tracks, statuses and line numbers. Only run with an adapter you trust.'}
+              {edit.kind === 'failures'
+                ? 'Each recorded tool error costs one point, down to 1/5. Calls without outcomes are excluded. No model is used.'
+                : edit.kind === 'literal'
+                  ? 'Each matching tool call costs one point, down to 1/5. Matches ignore case and check tool names, code and argument previews.'
+                  : library?.apple
+                    ? 'The on-device model receives the rubric, turn count and call counts by tool, track and status. Describe how to rate those counts from 1 to 5. Model scores can be wrong.'
+                    : 'The local adapter receives the rubric, turn count and tool names, tracks, statuses and line numbers. Only run with an adapter you trust.'}
             </p>
             {edit.id && <p>Saving clears previous scores for this grader.</p>}
             <div className="grader-line">
               <button
                 type="submit"
                 className="primary"
-                disabled={busy || !edit.name.trim() || !edit.prompt.trim()}
+                disabled={
+                  busy || !edit.name.trim() || (edit.kind !== 'failures' && !edit.prompt.trim())
+                }
               >
                 Save grader
               </button>
@@ -250,6 +282,7 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                   disabled={busy}
                   value={selected}
                   onChange={(e) => {
+                    setExcluded(new Map());
                     setSelected(Number(e.target.value));
                     setBand(undefined);
                     setExpanded(undefined);
@@ -293,12 +326,14 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                 )}
               </div>
               <p className="grader-summary">
-                {current.kind === 'literal'
-                  ? '5 minus matching calls, minimum 1'
-                  : library.apple
-                    ? 'On-device prompt'
-                    : 'Prompt · local adapter'}{' '}
-                · {current.prompt}
+                {current.kind === 'failures'
+                  ? '5 minus recorded tool errors, minimum 1'
+                  : current.kind === 'literal'
+                    ? '5 minus matching calls, minimum 1'
+                    : library.apple
+                      ? 'On-device prompt'
+                      : 'Prompt · local adapter'}
+                {current.prompt && ' · ' + current.prompt}
               </p>
               {unavailable && (
                 <p role="status">
@@ -420,9 +455,21 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                         <small>
                           {current.kind === 'prompt'
                             ? 'Model assessment · Verify against the trace'
-                            : 'Pattern count'}{' '}
+                            : current.kind === 'failures'
+                              ? 'Failure count'
+                              : 'Pattern count'}{' '}
                           · {new Date(result.graded * 1000).toLocaleString()}
                         </small>
+                        {current.kind !== 'prompt' && result.score < 5 && (
+                          <button
+                            className="inspect-matches"
+                            disabled={busy || deleting}
+                            onClick={() => void inspectMatches(entry)}
+                            title="Select up to 100 matching calls in the timeline"
+                          >
+                            Inspect matching calls
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

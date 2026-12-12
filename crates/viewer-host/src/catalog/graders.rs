@@ -102,11 +102,15 @@ fn write(db: &mut Connection, body: &Value) -> Result<Value> {
         id
     } else {
         let name = text(body, "name", 160)?;
-        let prompt = text(body, "prompt", 4096)?;
         let kind = text(body, "kind", 12)?;
-        if !matches!(kind, "literal" | "prompt") {
+        if !matches!(kind, "literal" | "prompt" | "failures") {
             return Err(invalid().into());
         }
+        let prompt = if kind == "failures" {
+            ""
+        } else {
+            text(body, "prompt", 4096)?
+        };
         if body["id"].is_null() {
             tx.execute(
                 "INSERT INTO graders(name,kind,prompt) VALUES(?,?,?)",
@@ -219,27 +223,50 @@ fn operations(session: &ParsedSession) -> impl Iterator<Item = &session_parser::
         })
 }
 
+fn has_outcome(s: &session_parser::Span) -> bool {
+    matches!(s.status.as_str(), "error" | "failed")
+        || (s.status == "complete" && s.process_state.as_deref() != Some("running at return"))
+}
+
+// Use the same predicate for scoring and the on-demand evidence query.
+// No call identifiers, arguments or extra session content are persisted.
+fn local_matches<'a>(
+    session: &'a ParsedSession,
+    kind: &str,
+    prompt: &str,
+) -> (usize, Vec<&'a session_parser::Span>) {
+    let needle = prompt.to_lowercase();
+    let mut total = 0;
+    let hits = operations(session)
+        .filter(|s| kind != "failures" || has_outcome(s))
+        .inspect(|_| total += 1)
+        .filter(|s| {
+            if kind == "failures" {
+                return matches!(s.status.as_str(), "error" | "failed");
+            }
+            [Some(s.name.as_str()), s.code.as_deref(), s.args.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|part| part.to_lowercase().contains(&needle))
+        })
+        .collect();
+    (total, hits)
+}
+
 fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<Decision> {
-    let operations = operations(session);
-    if kind == "literal" {
-        let needle = prompt.to_lowercase();
-        let mut lines = Vec::new();
-        let mut total = 0;
-        let count = operations
-            .inspect(|_| total += 1)
-            .filter(|s| {
-                [Some(s.name.as_str()), s.code.as_deref(), s.args.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|part| part.to_lowercase().contains(&needle))
-            })
-            .inspect(|span| {
-                if lines.len() < 6 {
-                    lines.push(span.source_line.unwrap_or_default().to_string());
-                }
-            })
-            .count();
-        let mut explanation = format!("{count} of {total} tool calls matched.");
+    if matches!(kind, "literal" | "failures") {
+        let (total, hits) = local_matches(session, kind, prompt);
+        let count = hits.len();
+        let lines: Vec<_> = hits
+            .iter()
+            .take(6)
+            .map(|span| span.source_line.unwrap_or_default().to_string())
+            .collect();
+        let mut explanation = if kind == "failures" {
+            format!("{count} of {total} tool calls with recorded outcomes failed.")
+        } else {
+            format!("{count} of {total} tool calls matched.")
+        };
         if count > 0 {
             let prefix = if count > 6 {
                 "First matches on lines"
@@ -260,7 +287,7 @@ fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<Decisio
     }
     // Keep free-form messages, tool outputs, paths and arguments out of the adapter.
     // Send only bounded operation names/statuses in trace order, or reject oversized requests.
-    let actions = operations
+    let actions = operations(session)
         .map(|s| json!({"name":s.name,"track":s.track,"status":s.status,"line":s.source_line}))
         .collect::<Vec<_>>();
     let request = serde_json::to_vec(
@@ -272,7 +299,7 @@ fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<Decisio
     let mut result = ask(&bridge().ok_or_else(invalid)?, &request)?;
     let mut tracks = std::collections::BTreeMap::new();
     let mut errors = 0;
-    for span in self::operations(session) {
+    for span in operations(session) {
         *tracks.entry(&span.track).or_insert(0usize) += 1;
         errors += usize::from(span.status == "error");
     }
@@ -344,14 +371,19 @@ fn run(db: &Connection, home: &Path, entry: &Entry, body: &Value) -> Result<Valu
     )?;
     let key = snapshot(entry);
     let file = entry.open(home)?;
-    if let Some((score, explanation)) = db
+    let cached = db
         .query_row(
             "SELECT score,explanation FROM scores WHERE grader=? AND snapshot=?",
             params![id, key],
             |r| Ok((r.get::<_, u8>(0)?, r.get::<_, String>(1)?)),
         )
-        .optional()?
-    {
+        .optional()?;
+    let evidence = body["evidence"] == true;
+    if evidence {
+        if cached.is_none() || !matches!(kind.as_str(), "literal" | "failures") {
+            return Err(invalid().into());
+        }
+    } else if let Some((score, explanation)) = cached {
         return Ok(json!({"score":score,"explanation":explanation,"cached":true}));
     }
     let mut parser = Engine::new(false);
@@ -368,6 +400,14 @@ fn run(db: &Connection, home: &Path, entry: &Entry, body: &Value) -> Result<Valu
     }
     if operations(trace).next().is_none() {
         return Ok(json!({"unavailable":"No calls"}));
+    }
+    if evidence {
+        let (_, hits) = local_matches(trace, &kind, &prompt);
+        let ids = hits.iter().take(100).map(|s| &s.id).collect::<Vec<_>>();
+        return Ok(json!({"ids":ids,"total":hits.len()}));
+    }
+    if kind == "failures" && !operations(trace).any(has_outcome) {
+        return Ok(json!({"unavailable":"No outcomes"}));
     }
     let Decision { score, explanation } = evaluate(trace, &kind, &prompt)?;
     let inserted = db.execute(
@@ -477,6 +517,11 @@ mod tests {
         let cached = run(&db, &home, &entry, &body)?;
         assert_eq!(cached["cached"], true);
         assert_eq!(cached["explanation"], first["explanation"]);
+        let evidence = json!({"id":id,"version":1,"evidence":true});
+        let matches = run(&db, &home, &entry, &evidence)?;
+        assert_eq!(matches["total"], 1);
+        assert_eq!(matches["ids"].as_array().unwrap().len(), 1);
+        assert!(!matches.to_string().contains("rg --files"));
         let entries = std::slice::from_ref(&entry);
         assert_eq!(list(&db, entries)?["scores"][0]["score"], 4);
         let mut changed = entry.clone();
@@ -486,6 +531,7 @@ mod tests {
         write(&mut db, &edit)?;
         assert!(write(&mut db, &edit).is_err());
         assert!(run(&db, &home, &entry, &body).is_err());
+        assert!(run(&db, &home, &entry, &evidence).is_err());
         assert_eq!(list(&db, entries)?["scores"], json!([]));
         body["version"] = json!(2);
         assert_eq!(run(&db, &home, &entry, &body)?["score"], 1);
@@ -494,6 +540,45 @@ mod tests {
         let data = list(&db, entries)?;
         assert_eq!(data["scores"], json!([]));
         assert_eq!(data["graders"], json!([]));
+        fs::remove_dir_all(home)?;
+        Ok(())
+    }
+
+    #[test]
+    fn local_failure_rule_uses_recorded_tool_errors_only() -> Result<()> {
+        let (mut db, home, entry) = fixture()?;
+        let id = write(&mut db, &json!({"name":"Tool errors","kind":"failures"}))?["id"].clone();
+        let mut body = json!({"id":id,"version":1,"evidence":true});
+        assert!(run(&db, &home, &entry, &body).is_err());
+        fs::write(
+            &entry.path,
+            include_bytes!(
+                "../../../../tests/fixtures/rollouts/archived_sessions/rollout-review.jsonl"
+            ),
+        )?;
+        let review = Entry::scan(&entry.path, None)?.0;
+        body["evidence"] = json!(false);
+        let result = run(&db, &home, &review, &body)?;
+        assert_eq!(result["score"], 4);
+        assert!(result["explanation"]
+            .as_str()
+            .unwrap()
+            .contains("Source line 6."));
+        body["evidence"] = json!(true);
+        let hits = run(&db, &home, &review, &body)?;
+        assert_eq!(hits["total"], 1);
+        assert_eq!(hits, run(&db, &home, &review, &body)?);
+        fs::write(
+            &entry.path,
+            include_bytes!("../../../../tests/fixtures/rollouts/sessions/rollout-audit.jsonl"),
+        )?;
+        let audit = Entry::scan(&entry.path, None)?.0;
+        let mut parser = Engine::new(false);
+        parser.push(&fs::read_to_string(&audit.path)?);
+        let trace = parser.finish();
+        assert!(operations(trace)
+            .any(|s| s.process_state.as_deref() == Some("running at return") && !has_outcome(s)));
+        assert!(operations(trace).any(|s| s.status == "incomplete" && !has_outcome(s)));
         fs::remove_dir_all(home)?;
         Ok(())
     }

@@ -1,7 +1,6 @@
 import { formatDuration, sliceColor, type CriticalSegmentRange } from './perfetto';
 import { labelWidth as left, type scene, visit } from './scene';
 import type { Flow, Span, TimeRange } from '../types';
-import type { EngineAnalysis } from './engine';
 
 function surface(el: HTMLCanvasElement, width: number, height: number) {
   const d = devicePixelRatio || 1;
@@ -43,50 +42,15 @@ export function paint(
   highlight: string | undefined,
   links: Flow[],
   path: CriticalSegmentRange[],
-  parallel: EngineAnalysis['parallelism'],
+
   folded: Set<string>,
   measure?: TimeRange | null,
 ) {
-  const [overview, ruler, canvas] = els,
+  const [ruler, canvas] = els,
     plot = width - left;
   const c = surface(canvas, width, height),
-    r = surface(ruler, width, 27),
-    o = surface(overview, width, 37);
+    r = surface(ruler, width, 27);
   const x = (t: number) => left + ((t - view.start) / (view.end - view.start)) * plot;
-  const full = (t: number) => left + ((t - bounds.start) / (bounds.end - bounds.start)) * plot;
-  o.fillStyle = '#f5f8fa';
-  o.fillRect(0, 0, width, 37);
-  o.fillStyle = '#314354';
-  o.font = '600 11px system-ui';
-  o.fillText('Concurrent turns', 10, 11);
-  o.fillStyle = '#52667b';
-  o.font = '10px system-ui';
-  o.fillText('Peak ' + parallel.peak + ' agents', 10, 26);
-  for (const w of parallel.windows) {
-    const h = (w.agents / parallel.peak) * 27;
-    o.fillStyle = w.agents > 1 ? '#5086be' : '#a4bdd6';
-    o.fillRect(full(w.start), 33 - h, Math.max(1, full(w.end) - full(w.start)), h);
-  }
-  // Separate selection and path marks remain visible outside the zoom window.
-  o.fillStyle = '#234c88';
-  for (const id of selected) {
-    const s = layout.index.get(id)?.span;
-    if (s) o.fillRect(full(s.startTime), 1, Math.max(2, full(s.endTime) - full(s.startTime)), 4);
-  }
-  o.fillStyle = '#ce2035';
-  for (const seg of path)
-    o.fillRect(full(seg.start), 32, Math.max(1, full(seg.end) - full(seg.start)), 3);
-  const a = full(view.start),
-    b = full(view.end);
-  o.fillStyle = '#f3f6f9b0';
-  o.fillRect(left, 0, a - left, 37);
-  o.fillRect(b, 0, width - b, 37);
-  o.strokeStyle = '#326eac';
-  o.strokeRect(a + 0.5, 0.5, b - a - 1, 36);
-  for (const edge of [a, b]) {
-    o.fillStyle = '#326eac';
-    o.fillRect(edge - 1.5, 9, 3, 19);
-  }
   r.fillStyle = '#53667c';
   r.font = '10px ui-monospace, monospace';
   r.fillText(formatDuration(view.end - view.start) + ' visible', 10, 14);

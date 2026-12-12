@@ -20,9 +20,9 @@ Treat shared rollouts as sensitive. A file can include prompts, paths, code and 
   a single track. Failed spans carry a red × and retain recorded error output.
 - **Communication.** Orange links connect dispatches and messages to their receiving
   agents. Show all links or just those connected to your selection.
-- **Conversation.** **Thread** shows only the current agent. Select another agent in the sidebar to switch conversations. The Session Log is a scrolling, virtualized feed of messages,
-  calls and results. Hover to highlight a span; click to center it without losing
-  surrounding work. Expand entries for complete prompts and highlighted code.
+- **Thread** opens a full-page chronological feed for the entire scope. Filter by
+  agent or activity, search previews, expand full contents, or select an entry
+  to center it on the timeline without changing zoom.
 - **Latency.** Select multiple spans, measure an interval, compare operation
   statistics, or follow the critical path through child-agent completion joins.
   Inspect critical-path operations directly beside the path table.
@@ -41,8 +41,7 @@ single connected root or lists independent sessions. A renamed file is fine.
 Drag across tracks or Shift-click slices. **Spans** lists the operations in time
 order, **Messages** shows matching log entries and **Summary** aggregates those
 operations. Elapsed time includes gaps. Summed durations may overlap. Select a
-code cell for individual actions recorded within it. The overview shows concurrent
-agent turns, your selection and the active path. Drag to zoom or double-click to reset.
+code cell for individual actions recorded within it. Double-click the time ruler to reset zoom.
 
 ## Run locally
 

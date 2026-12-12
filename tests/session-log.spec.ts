@@ -11,10 +11,7 @@ async function openLog(page: Page) {
   await expect(page.getByTestId('timeline-canvas')).toHaveAttribute('data-agent-count', '4', {
     timeout: 30000,
   });
-  await page
-    .locator('.details-tabs')
-    .getByRole('button', { name: 'Session Log', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Thread', exact: true }).click();
   await expect(page.locator('.session-log-entry').first()).toBeVisible();
 }
 
@@ -46,7 +43,7 @@ async function seekLog(page: Page, entry: Locator) {
   throw new Error('The requested entry was not reached by scrolling the session log.');
 }
 
-test('session log hover highlights spans, clicking focuses them, and call/result contents stay separate', async ({
+test('full-page Thread preserves timeline zoom and separates calls and results', async ({
   page,
 }) => {
   await openLog(page);
@@ -54,8 +51,9 @@ test('session log hover highlights spans, clicking focuses them, and call/result
   const initialCount = await canvas.getAttribute('data-span-count');
   const initialAgents = await canvas.getAttribute('data-agent-count');
   const viewDuration = async () =>
-    Number(await page.locator('.timeline-ruler').getAttribute('data-view-end')) -
-    Number(await page.locator('.timeline-ruler').getAttribute('data-view-start'));
+    page
+      .locator('.timeline-ruler')
+      .evaluate((el) => Number(el.dataset.viewEnd) - Number(el.dataset.viewStart));
   const initialDuration = await viewDuration();
   const call = page
     .locator('.session-log-entry[data-log-phase="call"]')
@@ -63,22 +61,14 @@ test('session log hover highlights spans, clicking focuses them, and call/result
   await seekLog(page, call);
   await expect(call).toHaveCount(1);
   const spanId = await call.getAttribute('data-span-id');
-  await call.hover();
-  await expect(canvas).toHaveAttribute('data-highlighted-id', spanId!);
+  await expect(canvas).toBeHidden();
+  await expect(page.locator('.details-panel')).toHaveCount(0);
   await call.locator('.session-log-focus').click();
-  await expect(page.locator('.session-log')).toBeVisible();
-  await expect(
-    page.locator('.details-tabs').getByRole('button', { name: 'Session Log', exact: true }),
-  ).toHaveClass('active');
+  await expect(canvas).toBeVisible();
+  await expect(page.locator('.timeline-sr-status')).toContainText(spanId!);
   expect(await viewDuration()).toBe(initialDuration);
   await expect(canvas).toHaveAttribute('data-span-count', initialCount!);
   await expect(canvas).toHaveAttribute('data-agent-count', initialAgents!);
-  // Leaving the log resets its request counter. The same entry must still
-  // recenter after returning, even when its next request is nonce 1 again.
-  await page
-    .locator('.details-tabs')
-    .getByRole('button', { name: /^Selection/ })
-    .click();
   await page.keyboard.press('f');
   await expect.poll(viewDuration).toBe(10000);
   const centeredStart = Date.parse('2026-09-07T20:00:17Z');
@@ -89,10 +79,7 @@ test('session log hover highlights spans, clicking focuses them, and call/result
     .poll(async () => Number(await page.locator('.timeline-ruler').getAttribute('data-view-start')))
     .toBeGreaterThan(centeredStart);
   await page.waitForTimeout(750);
-  await page
-    .locator('.details-tabs')
-    .getByRole('button', { name: 'Session Log', exact: true })
-    .click();
+  await page.getByRole('button', { name: 'Thread', exact: true }).click();
   await seekLog(page, call);
   await call.locator('.session-log-focus').click();
   await expect(page.locator('.timeline-ruler')).toHaveAttribute(
@@ -101,6 +88,8 @@ test('session log hover highlights spans, clicking focuses them, and call/result
   );
   await expect.poll(viewDuration).toBe(10000);
   await expect(canvas).toHaveAttribute('data-span-count', initialCount!);
+  await page.getByRole('button', { name: 'Thread', exact: true }).click();
+  await seekLog(page, call);
   await call.getByRole('button', { name: 'Full contents', exact: true }).click();
   await expect(call.locator('.session-log-contents .code-block')).toContainText('Promise.all');
   await expect(call.locator('.session-log-contents .output-block')).toHaveCount(0);
@@ -126,6 +115,7 @@ test('session log hover highlights spans, clicking focuses them, and call/result
   await expect(canvas).toHaveAttribute('data-span-count', initialCount!);
   await expect(page.locator('.timeline-sr-status')).toContainText('Assistant message');
   const selectedMessage = await page.locator('.timeline-sr-status').textContent();
+  await page.getByRole('button', { name: 'Thread', exact: true }).click();
   const userPreview = page
     .locator('.session-log-entry[data-log-role="user"]')
     .first()
@@ -141,21 +131,8 @@ test('session log hover highlights spans, clicking focuses them, and call/result
     .poll(() => page.evaluate(() => window.getSelection()?.toString().length ?? 0))
     .toBeGreaterThan(0);
   await expect(page.locator('.timeline-sr-status')).toHaveText(selectedMessage!);
-  await page
-    .locator('.details-tabs')
-    .getByRole('button', { name: /^Selection/ })
-    .click();
-  await expect(canvas).not.toHaveAttribute('data-highlighted-id');
-  await page
-    .locator('.details-tabs')
-    .getByRole('button', { name: 'Session Log', exact: true })
-    .click();
+  await expect(canvas).toBeHidden();
   await page.locator('.turn-row').filter({ hasText: 'Run a final smoke test' }).click();
-  await expect(canvas).not.toHaveAttribute('data-highlighted-id');
-  await page
-    .locator('.details-tabs')
-    .getByRole('button', { name: 'Session Log', exact: true })
-    .click();
   await expect(page.locator('.session-log')).toContainText('Run a final smoke test');
   await expect(page.locator('.session-log')).not.toContainText('Promise.all');
 });
@@ -301,7 +278,8 @@ test('session log continuously virtualizes thousands of variable-height entries 
               element.querySelectorAll<HTMLElement>('.session-log-entry'),
             ).find((entry) => {
               const rect = entry.getBoundingClientRect();
-              return rect.top >= viewport.top + 10 && rect.top < viewport.bottom;
+              // The row crossing the fold is anchored. Later rows can move by its full growth.
+              return rect.top <= viewport.top && rect.bottom > viewport.top;
             });
             const result = row
               ? { id: row.dataset.logId!, offset: row.getBoundingClientRect().top - viewport.top }
@@ -360,7 +338,7 @@ test('session log continuously virtualizes thousands of variable-height entries 
   expect(rowOverlaps).toBe(0);
   expect(
     await page
-      .locator('.details-content')
+      .locator('.thread-view')
       .evaluate((element) => element.scrollHeight <= element.clientHeight + 1),
   ).toBe(true);
   await page.locator('.session-log').evaluate((element) => {
@@ -404,4 +382,24 @@ test('session log continuously virtualizes thousands of variable-height entries 
   await expect.poll(() => mounted.count()).toBeLessThan(80);
   await settleScroll(page);
   expect(pageErrors).toEqual([]);
+});
+
+test('Thread filters all agents by source, phase, and preview', async ({ page }) => {
+  await openLog(page);
+  const feed = page.locator('.session-log');
+  const search = page.getByRole('searchbox', { name: 'Search thread previews' });
+  await search.fill('Checking the changed files');
+  await expect(feed).toContainText('Checking the changed files');
+  await page.getByLabel('Thread agent').selectOption({ label: 'Main agent' });
+  await expect(feed).toContainText('No log entries');
+  await search.clear();
+  await page.getByLabel('Thread agent').selectOption({ label: 'Review' });
+  await page.getByRole('button', { name: 'Messages', exact: true }).click();
+  await expect(feed).toContainText('Checking the changed files');
+  await expect(feed.locator('.role-tool')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Context', exact: true }).click();
+  await expect(feed).toContainText('Plan the synthetic review.');
+  await page.getByLabel('Thread agent').selectOption({ label: 'All agents' });
+  await page.getByRole('button', { name: 'Failures', exact: true }).click();
+  await expect(feed.locator('.session-log-failure').first()).toBeVisible();
 });

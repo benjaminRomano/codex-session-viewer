@@ -1196,21 +1196,6 @@ tbody tr.selected {
   justify-content: center;
   font-size: 12px;
 }
-.thread-view {
-  flex: 1;
-  min-height: 0;
-  width: min(100%, 960px);
-  margin: 0 auto;
-}
-.thread-view .session-log-entry {
-  padding-block: 10px;
-}
-.thread-view .role-user {
-  background: #eff4f9;
-  border-radius: 9px;
-  margin-block: 6px;
-  padding-inline: 12px;
-}
 .segmented {
   display: inline-flex;
   gap: 2px;
@@ -1299,28 +1284,4 @@ tbody tr.selected {
   white-space: nowrap;
   text-overflow: ellipsis;
   font-family: ui-monospace, monospace;
-}
-.thread-view .session-log-source {
-  display: none;
-}
-.thread-view .session-log-focus {
-  flex-basis: 180px;
-  font-size: 12px;
-}
-.thread-view .session-log-tool-preview {
-  font-size: 12px;
-  color: #46596d;
-}
-.thread-view .session-log-message {
-  font-size: 14px;
-  line-height: 1.55;
-}
-.thread-view .session-log-phase,
-.thread-view .session-log-duration,
-.thread-view time {
-  color: #52667a;
-  opacity: 1;
-}
-.thread-view .role-tool {
-  padding-block: 3px;
 }

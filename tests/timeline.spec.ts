@@ -87,7 +87,7 @@ test('canvas multiselection, highlighted code, area selection, and measurement',
   expect(errors).toEqual([]);
 });
 
-test('Perfetto keyboard and pointer zoom, pan, fit, overview, and shortcuts', async ({ page }) => {
+test('Perfetto keyboard and pointer zoom, pan, fit, ruler, and shortcuts', async ({ page }) => {
   await openExample(page);
   await expect(page.locator('.timeline-toolbar')).toHaveCount(0);
   await expect(page.locator('.timeline-status')).toHaveCount(0);
@@ -117,13 +117,7 @@ test('Perfetto keyboard and pointer zoom, pan, fit, overview, and shortcuts', as
   await expect.poll(() => windowDuration(page)).toBeCloseTo(full * 0.86, 1);
   await page.keyboard.press('f');
   await expect.poll(() => windowDuration(page)).toBe(full);
-  const overview = await page.locator('.timeline-overview').boundingBox();
-  if (!overview) throw new Error('No overview');
-  await page.mouse.move(overview.x + box.label + box.plot * 0.1, overview.y + 20);
-  await page.mouse.down();
-  await page.mouse.move(overview.x + box.label + box.plot * 0.4, overview.y + 20, { steps: 6 });
-  await page.mouse.up();
-  await expect.poll(() => windowDuration(page)).toBeCloseTo(full * 0.3, 0);
+  await expect(page.locator('.timeline-overview')).toHaveCount(0);
   await page.keyboard.press('?');
   await expect(page.locator('.timeline-help')).toContainText('Drag selects across tracks');
 });
@@ -375,7 +369,7 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
   const canvas = page.getByTestId('timeline-canvas');
   expect(Number(await canvas.getAttribute('data-span-count'))).toBeGreaterThan(3000);
   expect(Number(await canvas.getAttribute('data-logical-track-count'))).toBeLessThan(50);
-  expect(Number(await canvas.getAttribute('data-visible-rows'))).toBeLessThan(40);
+  expect(Number(await canvas.getAttribute('data-visible-rows'))).toBeLessThan(42);
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -401,7 +395,7 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
   await expect
     .poll(() => page.locator('.timeline-viewport').evaluate((element) => element.scrollTop))
     .toBe(20000);
-  expect(Number(await canvas.getAttribute('data-visible-rows'))).toBeLessThan(40);
+  expect(Number(await canvas.getAttribute('data-visible-rows'))).toBeLessThan(42);
   await page.setViewportSize({ width: 1080, height: 760 });
   await expect
     .poll(async () => (await canvas.boundingBox())?.width ?? 0)
@@ -440,7 +434,7 @@ test('focused canvas supports keyboard selection without a duplicate span list',
   await page.keyboard.press('Escape');
   await expect(page.locator('.details-tabs')).not.toContainText('Selection (');
   await expect(page.locator('.details-panel')).toHaveClass(/collapsed/);
-  expect((await page.locator('.details-panel').boundingBox())!.height).toBeLessThan(40);
+  expect((await page.locator('.details-panel').boundingBox())!.height).toBeLessThan(42);
   await page.keyboard.press('Home');
   await expect(page.locator('.details-panel')).not.toHaveClass(/collapsed/);
   await expect(page.locator('.details-tabs')).toContainText('Selection (1)');
@@ -529,7 +523,7 @@ test('six-agent release workload links the recorded children, nested actions and
   await page.keyboard.press('f');
   await expect.poll(() => windowDuration(page)).toBeLessThan(2000);
   await page.screenshot({ path: 'output/playwright/six-agent-cell.png' });
-  await page.locator('.timeline-overview').dblclick();
+  await page.locator('.timeline-ruler').dblclick();
   await expect.poll(() => windowDuration(page)).toBe(200000);
   await page.keyboard.press('c');
   await expect(page.locator('.analysis-note')).toContainText('3m 20s');

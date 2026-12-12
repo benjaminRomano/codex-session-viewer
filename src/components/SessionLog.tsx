@@ -7,7 +7,16 @@ import {
 } from '@tanstack/react-virtual';
 import type { LogEntry, ParsedSession, Span } from '../types';
 import { formatDuration } from '../lib/engine';
-import { Bot, ChevronDown, ChevronRight, MessageSquare, Terminal, UserRound } from 'lucide-react';
+import {
+  Search,
+  Layers,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  MessageSquare,
+  Terminal,
+  UserRound,
+} from 'lucide-react';
 import { SpanDetails, type LoadDetail } from './SpanDetails';
 import './session-log.css';
 
@@ -17,6 +26,7 @@ interface SessionLogProps {
   onHover: (id: string | null) => void;
   onFocus: (span: Span) => void;
   scopeKey?: string;
+  fullPage?: boolean;
 }
 interface LogItem {
   entry: LogEntry;
@@ -84,19 +94,22 @@ function LogCard({
     'Main agent';
   const failure = /error|failed|aborted/i.test(span.status);
   const isTool = entry.role === 'tool';
-  const label = isTool
-    ? span.name
-    : span.track === 'inference'
-      ? 'Reasoning'
-      : span.track === 'commentary'
-        ? 'Commentary'
-        : span.track === 'final'
-          ? 'Final answer'
-          : entry.role === 'user'
-            ? 'You'
-            : name === 'Main agent' || name === 'root'
-              ? 'Codex'
-              : name;
+  const label =
+    entry.role === 'system'
+      ? span.name
+      : isTool
+        ? span.name
+        : span.track === 'inference'
+          ? 'Reasoning'
+          : span.track === 'commentary'
+            ? 'Commentary'
+            : span.track === 'final'
+              ? 'Final answer'
+              : entry.role === 'user'
+                ? 'You'
+                : name === 'Main agent' || name === 'root'
+                  ? 'Codex'
+                  : name;
   const Icon = ROLE_ICONS[entry.role];
   const preview = message
     ?.slice(0, PREVIEW_LENGTH)
@@ -106,6 +119,7 @@ function LogCard({
   return (
     <article
       className={`session-log-entry role-${entry.role}${expanded ? ' expanded' : ''}`}
+      data-track={span.track}
       data-log-id={entry.id}
       data-span-id={span.id}
       data-log-role={entry.role}
@@ -140,6 +154,7 @@ function LogCard({
         <button
           className="session-log-focus"
           onClick={() => onFocus(span)}
+          title="Show on timeline"
           aria-label={`Focus ${entry.title}`}
         >
           <Icon size={13} aria-hidden="true" />
@@ -150,7 +165,7 @@ function LogCard({
             </span>
           )}
         </button>
-        {isTool && (
+        {(isTool || (label !== name && entry.role !== 'user')) && (
           <span className="session-log-source" title={name}>
             {name}
           </span>
@@ -261,7 +276,11 @@ function LogFeed({
   return (
     <div className="session-log" data-entry-count={items.length}>
       <div className="session-log-navigation">
-        {items.length ? `${items.length.toLocaleString()} entries` : 'No log entries in this scope'}
+        {items.length === 1
+          ? '1 entry'
+          : items.length
+            ? `${items.length.toLocaleString()} entries`
+            : 'No log entries in this scope'}
       </div>
       <div
         className="session-log-scroll"
@@ -304,7 +323,17 @@ function LogFeed({
 }
 
 /** Present the engine's canonical entries; no record or operation classification. */
-export function SessionLog({ sessions, load, onHover, onFocus, scopeKey }: SessionLogProps) {
+export function SessionLog({
+  sessions,
+  load,
+  onHover,
+  onFocus,
+  scopeKey,
+  fullPage,
+}: SessionLogProps) {
+  const [agent, pickAgent] = useState('');
+  const [category, filter] = useState('All');
+  const [query, search] = useState('');
   const items = useMemo(
     () =>
       sessions
@@ -315,13 +344,85 @@ export function SessionLog({ sessions, load, onHover, onFocus, scopeKey }: Sessi
             return span ? [{ entry, span, session }] : [];
           });
         })
-        .sort(
-          (a, b) => a.entry.timestamp - b.entry.timestamp || a.entry.id.localeCompare(b.entry.id),
-        ),
+        .sort((a, b) => a.entry.timestamp - b.entry.timestamp),
     [sessions],
   );
   const key =
     scopeKey ??
     sessions.map((session) => `${session.metadata.id}:${session.spans[0]?.id ?? ''}`).join('|');
-  return <LogFeed key={key} items={items} load={load} onHover={onHover} onFocus={onFocus} />;
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle && !agent && category === 'All') return items;
+    return items.filter((item) => {
+      const { entry, span } = item;
+      if (agent && entry.sessionId !== agent) return false;
+      if (category === 'Messages' && !['user', 'assistant', 'agent'].includes(entry.role))
+        return false;
+      if (category === 'Tools' && entry.role !== 'tool') return false;
+      if (category === 'Failures' && !['error', 'failed', 'aborted'].includes(span.status))
+        return false;
+      if (category === 'Context' && span.track !== 'context' && span.track !== 'inference')
+        return false;
+      if (!needle) return true;
+      const content = contentSpan(item);
+      return [
+        entry.title,
+        content.output,
+        content.args,
+        content.code,
+        entry.role === 'user' && span.track === 'turns'
+          ? item.session.turns.find((t) => t.id === entry.turnId)?.prompt
+          : undefined,
+      ].some((value) => value?.toLowerCase().includes(needle));
+    });
+  }, [items, query, agent, category]);
+  return (
+    <>
+      {fullPage && (
+        <div className="thread-tools">
+          {sessions.length > 1 && (
+            <label className="thread-source">
+              <Layers size={14} />
+              <select
+                aria-label="Thread agent"
+                value={agent}
+                onChange={(e) => pickAgent(e.target.value)}
+              >
+                <option value="">All agents</option>
+                {sessions.map(({ metadata: m }) => (
+                  <option key={m.id} value={m.id}>
+                    {m.agentName || m.agentPath || m.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="thread-categories">
+            {['All', 'Messages', 'Tools', 'Failures', 'Context'].map((c) => (
+              <button key={c} aria-pressed={category === c} onClick={() => filter(c)}>
+                {c}
+              </button>
+            ))}
+          </div>
+          <label className="thread-search">
+            <Search size={14} />
+            <input
+              type="search"
+              value={query}
+              placeholder="Search previews"
+              aria-label="Search thread previews"
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+      <LogFeed
+        key={JSON.stringify([key, agent, category, query])}
+        items={filtered}
+        load={load}
+        onHover={onHover}
+        onFocus={onFocus}
+      />
+    </>
+  );
 }

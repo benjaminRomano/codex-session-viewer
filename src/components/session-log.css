@@ -222,3 +222,155 @@
     max-width: 14%;
   }
 }
+
+.thread-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: min(100%, 1050px);
+  margin-inline: auto;
+  padding: 0 clamp(4px, 2vw, 28px);
+}
+.thread-tools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  border-bottom: 1px solid #e6ebf0;
+  flex-wrap: wrap;
+}
+.thread-search,
+.thread-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #526980;
+}
+.thread-source select,
+.thread-search input {
+  background: transparent;
+  border: none;
+  min-width: 0;
+  max-width: 170px;
+  color: #2d4459;
+}
+.thread-search {
+  margin-left: auto;
+  border: 1px solid #d2dce6;
+  border-radius: 6px;
+  padding: 6px 9px;
+}
+.thread-categories {
+  display: flex;
+  gap: 3px;
+}
+.thread-categories button {
+  border: 0;
+  font-size: 12px;
+  background: transparent;
+  color: #536478;
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+.thread-categories button:hover {
+  background: #f2f5f8;
+}
+.thread-categories button[aria-pressed='true'] {
+  color: #14518e;
+  font-weight: 600;
+  background: #e8f1fb;
+}
+.thread-view .session-log {
+  flex: 1;
+}
+.thread-view .session-log-navigation {
+  font-size: 11px;
+  padding-block: 9px;
+  color: #556b7e;
+}
+.thread-view .session-log-entry {
+  padding: 12px 10px;
+  border-radius: 6px;
+}
+.thread-view .role-user {
+  background: #edf4fb;
+  margin-block: 8px;
+  padding-block: 14px;
+}
+.thread-view .role-user strong {
+  color: #245a92;
+}
+.thread-view .session-log-focus {
+  font: 600 12px system-ui;
+  flex-basis: auto;
+}
+.thread-view .role-tool .session-log-focus {
+  flex-basis: 185px;
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.thread-view .role-tool {
+  padding-block: 5px;
+  border-radius: 0;
+  border-bottom: 1px solid #edf0f4;
+}
+.thread-view .role-tool:hover {
+  background: #f6f8fa;
+}
+.thread-view .session-log-source {
+  font: 11px system-ui;
+  color: #4e6174;
+}
+.thread-view .session-log-tool-preview {
+  font-size: 11px;
+  color: #44566c;
+}
+.thread-view .session-log-message {
+  font: 14px/1.55 system-ui;
+  color: #27394c;
+  -webkit-line-clamp: 9;
+}
+.thread-view .session-log-phase,
+.thread-view .session-log-duration,
+.thread-view time {
+  font-size: 11px;
+  color: #53677b;
+  opacity: 1;
+  font-variant-numeric: tabular-nums;
+}
+.thread-view time {
+  margin-left: auto;
+}
+.thread-view .session-log-phase {
+  font-size: 10px;
+  color: #31699c;
+}
+.thread-view [data-log-phase='result'] .session-log-phase {
+  color: #427564;
+}
+.thread-view [data-track='context'],
+.thread-view [data-track='inference'] {
+  background: #f5f2fa;
+  color: #68488a;
+  margin-block: 6px;
+}
+.thread-view [data-track='agent_messages'] {
+  border-left: 2px solid #e2a350;
+}
+.thread-view .session-log-expand {
+  width: 20px;
+  height: 20px;
+}
+@container (max-width:700px) {
+  .thread-view .role-tool .session-log-focus {
+    flex: 1;
+    min-width: 40px;
+  }
+  .thread-view .session-log-source {
+    max-width: 15%;
+  }
+}

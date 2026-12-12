@@ -20,8 +20,8 @@ interface Props {
   inspect: (id: string) => void;
 }
 
-type Tab = 'Selection' | 'Session Log' | 'Critical path' | 'Statistics';
-const tabs: Tab[] = ['Selection', 'Session Log', 'Critical path', 'Statistics'];
+type Tab = 'Selection' | 'Critical path' | 'Statistics';
+const tabs: Tab[] = ['Selection', 'Critical path', 'Statistics'];
 const constrain = (height: number) => Math.max(100, Math.min(innerHeight - 180, height));
 
 function Table({
@@ -117,11 +117,7 @@ export function Workspace({
         : all,
     [all, range, turn, id],
   );
-  const { flows, parallelism, path, statistics, error } = useEngineAnalysis(
-    all,
-    loading ? '' : id,
-    range,
-  );
+  const { flows, path, statistics, error } = useEngineAnalysis(all, loading ? '' : id, range);
   const lookup = useMemo(
     () => new Map(visible.flatMap((s) => s.spans.map((x) => [x.id, x] as const))),
     [visible],
@@ -284,7 +280,8 @@ export function Workspace({
         <div className="thread-view">
           <SessionLog
             scopeKey={id + ':' + turn?.id}
-            sessions={visible.filter((s) => s.metadata.id === id)}
+            fullPage
+            sessions={visible}
             load={load}
             onHover={() => {}}
             onFocus={(s) => {
@@ -294,226 +291,216 @@ export function Workspace({
             }}
           />
         </div>
-      ) : (
-        <>
-          <Timeline
-            sessions={visible}
-            range={range}
-            parallelism={parallelism}
-            flows={flows}
-            criticalSegments={segments}
-            selectedIds={ids}
-            onSelectionChange={(next) => {
-              select(next);
-              detail('');
-              activate('Selection');
-              collapse(!next.length);
+      ) : null}
+      <Timeline
+        sessions={visible}
+        range={range}
+        hidden={thread}
+        flows={flows}
+        criticalSegments={segments}
+        selectedIds={ids}
+        onSelectionChange={(next) => {
+          select(next);
+          detail('');
+          activate('Selection');
+          collapse(!next.length);
+        }}
+        onToggleCritical={() => (critical ? overlay(false) : activate('Critical path'))}
+        highlightedId={highlight}
+        focusRequest={request}
+        measurement={measure}
+        onMeasureChange={measureRange}
+        onInspectSession={inspect}
+      />
+      {!thread && (
+        <section
+          className={'details-panel' + (collapsed ? ' collapsed' : '')}
+          style={{ height: collapsed ? 31 : height }}
+        >
+          <div
+            className="dock-resize"
+            role="separator"
+            aria-label="Resize details panel"
+            tabIndex={0}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              drag.current = e.clientY + (collapsed ? 240 : height);
+              collapse(false);
             }}
-            onToggleCritical={() => (critical ? overlay(false) : activate('Critical path'))}
-            highlightedId={highlight}
-            focusRequest={request}
-            measurement={measure}
-            onMeasureChange={measureRange}
-            onInspectSession={inspect}
-          />
-          <section
-            className={'details-panel' + (collapsed ? ' collapsed' : '')}
-            style={{ height: collapsed ? 31 : height }}
-          >
-            <div
-              className="dock-resize"
-              role="separator"
-              aria-label="Resize details panel"
-              tabIndex={0}
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
-                drag.current = e.clientY + (collapsed ? 240 : height);
+            onPointerMove={(e) => {
+              if (e.currentTarget.hasPointerCapture(e.pointerId))
+                resize(constrain(drag.current - e.clientY));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                e.preventDefault();
                 collapse(false);
-              }}
-              onPointerMove={(e) => {
-                if (e.currentTarget.hasPointerCapture(e.pointerId))
-                  resize(constrain(drag.current - e.clientY));
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  collapse(false);
-                  resize(constrain((collapsed ? 240 : height) + (e.key === 'ArrowUp' ? 20 : -20)));
-                }
-              }}
-            />
-            <div className="details-tabs">
-              {tabs.map((t) => (
-                <button key={t} className={tab === t ? 'active' : ''} onClick={() => activate(t)}>
-                  {t}
-                  {t === 'Selection' && ids.length ? ' (' + ids.length + ')' : ''}
-                </button>
-              ))}
-              {measure && (
-                <span className="measurement">
-                  Measurement {duration(measure.end - measure.start)}
-                  <button
-                    aria-label="Clear measurement"
-                    className="icon-button"
-                    onClick={() => measureRange(null)}
-                  >
-                    <X size={13} />
-                  </button>
-                </span>
-              )}
-              <button
-                className="dock-toggle"
-                aria-label={collapsed ? 'Expand details panel' : 'Collapse details panel'}
-                onClick={() => collapse(!collapsed)}
-              >
-                {collapsed ? '▴' : '▾'}
+                resize(constrain((collapsed ? 240 : height) + (e.key === 'ArrowUp' ? 20 : -20)));
+              }
+            }}
+          />
+          <div className="details-tabs">
+            {tabs.map((t) => (
+              <button key={t} className={tab === t ? 'active' : ''} onClick={() => activate(t)}>
+                {t}
+                {t === 'Selection' && ids.length ? ' (' + ids.length + ')' : ''}
               </button>
-            </div>
-            {!collapsed && (
-              <div className="details-content">
-                {tab === 'Session Log' && (
-                  <SessionLog
-                    scopeKey={id + ':' + turn?.id}
-                    sessions={visible}
-                    load={load}
-                    onHover={(v) => hover(v ?? undefined)}
-                    onFocus={focusSlice}
-                  />
-                )}
-                {tab === 'Selection' &&
-                  (selected.length > 1 ? (
-                    <div className="selection-group">
-                      <div className="selection-summary">
-                        <div className="segmented">
-                          {(['Spans', 'Messages', 'Summary'] as const).map((t) => (
-                            <button
-                              key={t}
-                              aria-pressed={comparison === t}
-                              onClick={() => compare(t)}
-                            >
-                              {t}
-                            </button>
-                          ))}
-                        </div>
-                        <span>
-                          {subset.length} agent{subset.length === 1 ? '' : 's'} ·{' '}
-                          {duration(
-                            ordered.reduce((v, s) => Math.max(v, s.endTime), ordered[0].endTime) -
-                              ordered[0].startTime,
-                          )}{' '}
-                          elapsed
-                        </span>
+            ))}
+            {measure && (
+              <span className="measurement">
+                Measurement {duration(measure.end - measure.start)}
+                <button
+                  aria-label="Clear measurement"
+                  className="icon-button"
+                  onClick={() => measureRange(null)}
+                >
+                  <X size={13} />
+                </button>
+              </span>
+            )}
+            <button
+              className="dock-toggle"
+              aria-label={collapsed ? 'Expand details panel' : 'Collapse details panel'}
+              onClick={() => collapse(!collapsed)}
+            >
+              {collapsed ? '▴' : '▾'}
+            </button>
+          </div>
+          {!collapsed && (
+            <div className="details-content">
+              {tab === 'Selection' &&
+                (selected.length > 1 ? (
+                  <div className="selection-group">
+                    <div className="selection-summary">
+                      <div className="segmented">
+                        {(['Spans', 'Messages', 'Summary'] as const).map((t) => (
+                          <button
+                            key={t}
+                            aria-pressed={comparison === t}
+                            onClick={() => compare(t)}
+                          >
+                            {t}
+                          </button>
+                        ))}
                       </div>
-                      {comparison === 'Messages' ? (
-                        <SessionLog
-                          sessions={subset}
-                          load={load}
-                          onHover={(v) => hover(v ?? undefined)}
-                          onFocus={(s) => {
-                            detail(s.id);
-                            jump({ spanId: s.id, nonce: Date.now() });
-                            compare('Spans');
-                          }}
-                        />
-                      ) : comparison === 'Summary' ? (
-                        <Summary sessions={subset} root={id} range={range} />
-                      ) : (
-                        <div className="selection-layout">
-                          <Table
-                            count={selected.length}
-                            columns={['Operation', 'Agent', 'Duration']}
-                            row={(i) => {
-                              const s = ordered[i];
-                              const agent = byAgent.get(s.sessionId)?.metadata;
-                              return (
-                                <tr
-                                  key={s.id}
-                                  className={item === s ? 'selected' : ''}
-                                  tabIndex={0}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') detail(s.id);
-                                  }}
-                                  onMouseEnter={() => hover(s.id)}
-                                  onMouseLeave={() => hover(undefined)}
-                                  onClick={() => detail(s.id)}
-                                >
-                                  <td title={TRACK_LABELS[s.track]}>
-                                    {['failed', 'error'].includes(s.status) && (
-                                      <b className="failed-op">×</b>
-                                    )}
-                                    {s.language === 'bash' && s.code
-                                      ? s.code.slice(0, 100)
-                                      : s.name.replace(/^(functions|collaboration)[.]/, '')}
-                                  </td>
-                                  <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
-                                  <td>{duration(s.endTime - s.startTime)}</td>
-                                </tr>
-                              );
-                            }}
-                          />
-                          {details}
-                        </div>
-                      )}
+                      <span>
+                        {subset.length} agent{subset.length === 1 ? '' : 's'} ·{' '}
+                        {duration(
+                          ordered.reduce((v, s) => Math.max(v, s.endTime), ordered[0].endTime) -
+                            ordered[0].startTime,
+                        )}{' '}
+                        elapsed
+                      </span>
                     </div>
-                  ) : (
-                    details || (
-                      <div className="selection-empty">
-                        Select a slice or drag across tracks to compare durations.
-                      </div>
-                    )
-                  ))}
-                {tab === 'Critical path' && (
-                  <div className="critical-panel">
-                    <div className="analysis-note">
-                      Reconstructed blocking path · {duration(path.total)} ·{' '}
-                      {duration(path.inferred)} unattributed · {path.segments.length} segments
-                    </div>
-                    <div className="critical-content">
-                      <Table
-                        count={path.segments.length}
-                        columns={['#', 'Operation', 'Agent', 'Duration']}
-                        row={(i) => {
-                          const cut = path.segments[i],
-                            s = lookup.get(cut.span.id) ?? cut.span;
-                          const agent = byAgent.get(s.sessionId)?.metadata;
-                          const show = () => {
-                            chooseSegment(i);
-                            focusSlice(s);
-                          };
-                          return (
-                            <tr
-                              key={i}
-                              tabIndex={0}
-                              className={i === segment ? 'selected' : ''}
-                              onClick={show}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') show();
-                              }}
-                            >
-                              <td>{i + 1}</td>
-                              <td>
-                                <span className="critical-dot" />
-                                {s.name}
-                              </td>
-                              <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
-                              <td>{duration(cut.duration)}</td>
-                            </tr>
-                          );
+                    {comparison === 'Messages' ? (
+                      <SessionLog
+                        sessions={subset}
+                        load={load}
+                        onHover={(v) => hover(v ?? undefined)}
+                        onFocus={(s) => {
+                          detail(s.id);
+                          jump({ spanId: s.id, nonce: Date.now() });
+                          compare('Spans');
                         }}
                       />
-                      {details || (
-                        <div className="critical-empty">
-                          Select a segment to inspect its source and linked operations.
-                        </div>
-                      )}
-                    </div>
+                    ) : comparison === 'Summary' ? (
+                      <Summary sessions={subset} root={id} range={range} />
+                    ) : (
+                      <div className="selection-layout">
+                        <Table
+                          count={selected.length}
+                          columns={['Operation', 'Agent', 'Duration']}
+                          row={(i) => {
+                            const s = ordered[i];
+                            const agent = byAgent.get(s.sessionId)?.metadata;
+                            return (
+                              <tr
+                                key={s.id}
+                                className={item === s ? 'selected' : ''}
+                                tabIndex={0}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') detail(s.id);
+                                }}
+                                onMouseEnter={() => hover(s.id)}
+                                onMouseLeave={() => hover(undefined)}
+                                onClick={() => detail(s.id)}
+                              >
+                                <td title={TRACK_LABELS[s.track]}>
+                                  {['failed', 'error'].includes(s.status) && (
+                                    <b className="failed-op">×</b>
+                                  )}
+                                  {s.language === 'bash' && s.code
+                                    ? s.code.slice(0, 100)
+                                    : s.name.replace(/^(functions|collaboration)[.]/, '')}
+                                </td>
+                                <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
+                                <td>{duration(s.endTime - s.startTime)}</td>
+                              </tr>
+                            );
+                          }}
+                        />
+                        {details}
+                      </div>
+                    )}
                   </div>
-                )}
-                {tab === 'Statistics' && <Stats statistics={statistics} />}
-              </div>
-            )}
-          </section>
-        </>
+                ) : (
+                  details || (
+                    <div className="selection-empty">
+                      Select a slice or drag across tracks to compare durations.
+                    </div>
+                  )
+                ))}
+              {tab === 'Critical path' && (
+                <div className="critical-panel">
+                  <div className="analysis-note">
+                    Reconstructed blocking path · {duration(path.total)} · {duration(path.inferred)}{' '}
+                    unattributed · {path.segments.length} segments
+                  </div>
+                  <div className="critical-content">
+                    <Table
+                      count={path.segments.length}
+                      columns={['#', 'Operation', 'Agent', 'Duration']}
+                      row={(i) => {
+                        const cut = path.segments[i],
+                          s = lookup.get(cut.span.id) ?? cut.span;
+                        const agent = byAgent.get(s.sessionId)?.metadata;
+                        const show = () => {
+                          chooseSegment(i);
+                          focusSlice(s);
+                        };
+                        return (
+                          <tr
+                            key={i}
+                            tabIndex={0}
+                            className={i === segment ? 'selected' : ''}
+                            onClick={show}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') show();
+                            }}
+                          >
+                            <td>{i + 1}</td>
+                            <td>
+                              <span className="critical-dot" />
+                              {s.name}
+                            </td>
+                            <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
+                            <td>{duration(cut.duration)}</td>
+                          </tr>
+                        );
+                      }}
+                    />
+                    {details || (
+                      <div className="critical-empty">
+                        Select a segment to inspect its source and linked operations.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+              {tab === 'Statistics' && <Stats statistics={statistics} />}
+            </div>
+          )}
+        </section>
       )}
     </>
   );

@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { Flow, ParsedSession, TimeRange, Span } from '../types';
-import type { EngineAnalysis } from '../lib/engine';
+
 import {
   attachKeyboardNavigation,
   normalizeCriticalSegments,
@@ -29,7 +29,7 @@ interface Props {
   selectedIds: string[];
   onSelectionChange: (ids: string[]) => void;
   range: TimeRange;
-  parallelism: EngineAnalysis['parallelism'];
+  hidden: boolean;
   flows: Flow[];
   criticalSegments: CriticalSegmentRange[];
   measurement: TimeRange | null;
@@ -41,7 +41,7 @@ interface Props {
 }
 type Point = { x: number; y: number };
 type Drag = Point & {
-  mode: 'pan' | 'measure' | 'area' | 'overview';
+  mode: 'pan' | 'measure' | 'area';
   view: TimeRange;
   add: boolean;
 };
@@ -50,10 +50,10 @@ function point(e: PointerEvent<HTMLCanvasElement>) {
   return { x: e.clientX - r.left, y: e.clientY - r.top };
 }
 const interval = (a: number, b: number) => ({ start: Math.min(a, b), end: Math.max(a, b) });
-const enabled = () => !document.querySelector('dialog[open]');
+const enabled = () => !document.querySelector('dialog[open],.trace-timeline[hidden]');
 
 export function Timeline(p: Props) {
-  const { sessions, flows, selectedIds, range, parallelism } = p;
+  const { sessions, flows, selectedIds, range } = p;
   const bounds = useMemo(
     () => ({ start: range.start, end: Math.max(range.start + 1, range.end) }),
     [range.start, range.end],
@@ -76,7 +76,6 @@ export function Timeline(p: Props) {
   const { width, height } = size,
     plot = Math.max(1, width - left);
   const panel = useRef<HTMLDivElement>(null),
-    overview = useRef<HTMLCanvasElement>(null),
     ruler = useRef<HTMLCanvasElement>(null),
     canvas = useRef<HTMLCanvasElement>(null);
   const layout = useMemo(() => scene(sessions, folded), [sessions, folded]);
@@ -110,7 +109,7 @@ export function Timeline(p: Props) {
   useLayoutEffect(() => {
     if (width > left && height > 0)
       paint(
-        [overview.current!, ruler.current!, canvas.current!],
+        [ruler.current!, canvas.current!],
         layout,
         width,
         height,
@@ -121,7 +120,7 @@ export function Timeline(p: Props) {
         p.highlightedId,
         links,
         path,
-        parallelism,
+
         folded,
         p.measurement,
       );
@@ -136,7 +135,7 @@ export function Timeline(p: Props) {
     p.highlightedId,
     links,
     path,
-    parallelism,
+
     folded,
     p.measurement,
   ]);
@@ -182,6 +181,7 @@ export function Timeline(p: Props) {
   );
   const lastFocus = useRef<Props['focusRequest']>(undefined);
   useLayoutEffect(() => {
+    if (!height || p.hidden) return;
     if (p.focusRequest && lastFocus.current !== p.focusRequest) {
       const id = p.focusRequest.spanId;
       const session = sessions.find(
@@ -196,7 +196,7 @@ export function Timeline(p: Props) {
       center(id);
     }
     lastFocus.current = p.focusRequest;
-  }, [center, folded, p.focusRequest, sessions]);
+  }, [center, folded, p.focusRequest, sessions, height, p.hidden]);
   function choose(id: string, add: boolean) {
     p.onSelectionChange(
       add ? (ids.has(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]) : [id],
@@ -296,14 +296,7 @@ export function Timeline(p: Props) {
     drag.current = {
       ...pos,
       view,
-      mode:
-        e.currentTarget === overview.current
-          ? 'overview'
-          : e.button === 1 || e.shiftKey
-            ? 'pan'
-            : measuring
-              ? 'measure'
-              : 'area',
+      mode: e.button === 1 || e.shiftKey ? 'pan' : measuring ? 'measure' : 'area',
       add: e.shiftKey || e.metaKey,
     };
     hover(undefined);
@@ -312,24 +305,11 @@ export function Timeline(p: Props) {
     const d = drag.current,
       pos = point(e);
     if (!d) {
-      if (e.currentTarget === overview.current) {
-        const t = time(pos.x, bounds);
-        const n = parallelism.windows.find((w) => w.start <= t && w.end > t)?.agents ?? 0;
-        e.currentTarget.title =
-          formatDuration(t - bounds.start) +
-          ' · ' +
-          n +
-          ' active agents · Drag to zoom, double-click to reset';
-        return;
-      }
       const span = hit(pos);
       hover(span ? { span, x: e.clientX, y: e.clientY } : undefined);
       return;
     }
-    if (d.mode === 'overview') {
-      const next = interval(time(d.x, bounds), time(pos.x, bounds));
-      if (next.end > next.start) setView(fitRange(next, bounds));
-    } else if (d.mode === 'pan') {
+    if (d.mode === 'pan') {
       const delta = ((d.x - pos.x) * duration) / plot;
       setView(fitRange({ start: d.view.start + delta, end: d.view.end + delta }, bounds));
     } else if (d.mode === 'measure') p.onMeasureChange(interval(time(d.x), time(pos.x)));
@@ -348,11 +328,6 @@ export function Timeline(p: Props) {
     preview(undefined);
     const pos = point(e);
     if (Math.hypot(d.x - pos.x, d.y - pos.y) < 4) {
-      if (d.mode === 'overview') {
-        const t = time(pos.x, bounds);
-        setView(fitRange({ start: t - duration / 2, end: t + duration / 2 }, bounds));
-        return;
-      }
       const row = layout.visible(top + pos.y, top + pos.y)[0];
       if (row?.group) {
         if (pos.x < left) {
@@ -377,9 +352,9 @@ export function Timeline(p: Props) {
     }
     arm(false);
   }
-  const actions = document.getElementById('flow-controls');
+  const actions = !p.hidden && document.getElementById('flow-controls');
   return (
-    <section className="trace-timeline" aria-label="Session performance timeline">
+    <section hidden={p.hidden} className="trace-timeline" aria-label="Session performance timeline">
       {actions &&
         createPortal(
           <button
@@ -398,15 +373,8 @@ export function Timeline(p: Props) {
         </div>
       )}
       <canvas
-        className="timeline-overview"
-        ref={overview}
         onDoubleClick={() => setView(bounds)}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        title="Drag to zoom into an interval of concurrent agent turns"
-      />
-      <canvas
+        title="Double-click to fit the full timeline"
         className="timeline-ruler"
         ref={ruler}
         data-view-start={view.start}

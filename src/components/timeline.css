@@ -24,7 +24,6 @@
   line-height: 1.8;
   border-bottom: 1px solid #d5dce4;
 }
-.timeline-overview,
 .timeline-ruler {
   display: block;
   width: 100%;
@@ -35,10 +34,8 @@
 .timeline-ruler {
   height: 27px;
 }
-.timeline-overview {
-  height: 37px;
-  cursor: crosshair;
-  touch-action: none;
+.trace-timeline[hidden] {
+  display: none;
 }
 .timeline-viewport {
   flex: 1;

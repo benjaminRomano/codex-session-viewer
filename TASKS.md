@@ -3,11 +3,19 @@
 - [x] Fetch main into a clean worktree. Preserve the original checkout.
 - [x] Benchmark disk discovery, Chrome indexing, graph loads and late details before and after. Validate private multi-agent and partial rollouts with aggregate counters.
 - [x] Audit upstream recording, compaction, timing, usage, delegation and local evidence. Keep unattributed time distinct from measured reasoning.
-- [x] Rebuild the trace projection, communication graph, concurrency overview and timeline workspace. Support Perfetto navigation, critical paths and per-agent Thread mode.
+- [x] Rebuild the trace projection, communication graph and timeline workspace. Support Perfetto navigation, critical paths and per-agent Thread mode.
 - [x] Group commands and tool calls. Show individual recorded code-cell actions with timing provenance. Support selection-specific operations, messages and aggregate summaries.
 - [x] Support active and archived folders, single or grouped file import and drop, and the authenticated native Rust catalog.
 - [x] Add experimental local SQLite graders, batch scoring, cached results and tested prompt adapter. See [grader setup](docs/graders.md).
 - [ ] Direct Luna integration requires a verified local adapter and API contract. No session data goes to an external grader.
 - [x] Add explicit frontend CI steps, packaged-site Chrome verification and a combined release gate.
 - [x] Combine conversation phases into Messages, nest actions under Code mode and validate a large synthetic family against native Rust, WASM and Chrome.
-- [ ] Track the final main verification, production deployment and live smoke check in [Actions](https://github.com/benjaminRomano/codex-session-viewer/actions/workflows/ci.yml).
+- [x] Verified fe2c51b on production. Track the next main verification, production deployment and live smoke check in [Actions](https://github.com/benjaminRomano/codex-session-viewer/actions/workflows/ci.yml).
+
+## Feedback review
+
+- [x] Remove the concurrent turns strip. Move the combined session log out of the dock into Thread, with per-agent filtering, category filters and preview search.
+- [ ] Improve the selection, critical path and statistics views. Keep underlying messages and measured duration visible.
+- [ ] Display compaction checkpoints and measured reasoning evidence. Verify native and WASM parsing against a committed family snapshot in CI.
+- [ ] Demonstrate on-device prompt scoring with explanations, persisted results and corpus summaries. Keep private data local.
+- [ ] Record synthetic-only Chrome walkthroughs, rerun quality and performance checks, verify merged main and production.

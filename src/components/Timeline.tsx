@@ -27,7 +27,7 @@ import './timeline.css';
 interface Props {
   sessions: ParsedSession[];
   selectedIds: string[];
-  onSelectionChange: (ids: string[]) => void;
+  onSelectionChange: (ids: string[], focusId?: string) => void;
   range: TimeRange;
   hidden: boolean;
   flows: Flow[];
@@ -37,7 +37,8 @@ interface Props {
   onInspectSession: (id: string) => void;
   onToggleCritical: () => void;
   highlightedId?: string;
-  focusRequest?: { spanId: string; nonce: number };
+  focusRequest?: { spanId: string; interval?: TimeRange };
+  selectedSegment?: TimeRange;
 }
 type Point = { x: number; y: number };
 type Drag = Point & {
@@ -169,10 +170,12 @@ export function Timeline(p: Props) {
     };
   }, [plot, bounds]);
   const center = useCallback(
-    (id: string) => {
+    (id: string, segment?: TimeRange) => {
       const item = layout.index.get(id);
       if (!item) return;
-      const mid = (item.span.startTime + item.span.endTime) / 2;
+      const mid = segment
+        ? (segment.start + segment.end) / 2
+        : (item.span.startTime + item.span.endTime) / 2;
       setView(fitRange({ start: mid - duration / 2, end: mid + duration / 2 }, bounds));
       if (item.y < top + 12 || item.y > top + height - 12)
         panel.current!.scrollTop = Math.max(0, item.y - height / 2);
@@ -184,19 +187,21 @@ export function Timeline(p: Props) {
     if (!height || p.hidden) return;
     if (p.focusRequest && lastFocus.current !== p.focusRequest) {
       const id = p.focusRequest.spanId;
-      const session = sessions.find(
-        (s) => folded.has(s.metadata.id) && s.spans.some((span) => span.id === id),
-      );
-      if (session) {
+      if (folded.size) {
         const next = new Set(folded);
-        next.delete(session.metadata.id);
-        fold(next);
-        return;
+        for (const s of sessions) {
+          if (next.has(s.metadata.id) && s.spans.some((span) => ids.has(span.id)))
+            next.delete(s.metadata.id);
+        }
+        if (next.size !== folded.size) {
+          fold(next);
+          return;
+        }
       }
-      center(id);
+      center(id, p.focusRequest.interval);
     }
     lastFocus.current = p.focusRequest;
-  }, [center, folded, p.focusRequest, sessions, height, p.hidden]);
+  }, [center, folded, p.focusRequest, sessions, height, p.hidden, ids]);
   function choose(id: string, add: boolean) {
     p.onSelectionChange(
       add ? (ids.has(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]) : [id],
@@ -232,6 +237,7 @@ export function Timeline(p: Props) {
             end = Math.max(end, s.endTime);
           }
         }
+        if (p.selectedSegment) ({ start, end } = p.selectedSegment);
         if (k === 'f')
           setView(
             end >= start ? focusRange({ start, end: Math.max(start + 1, end) }, bounds) : bounds,
@@ -243,8 +249,7 @@ export function Timeline(p: Props) {
         if (edge) {
           const id = k === '[' ? edge.sourceSpanId : edge.targetSpanId;
           connected(true);
-          choose(id, false);
-          center(id);
+          p.onSelectionChange([id], id);
         }
       } else if (
         e.target === canvas.current &&

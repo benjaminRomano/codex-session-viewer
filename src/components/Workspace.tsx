@@ -1,6 +1,7 @@
-import { useMemo, useState, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useState, useRef, type ReactNode } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
   ChevronRight,
   LoaderCircle,
   X,
@@ -43,21 +44,32 @@ function Table({
   variant,
   header,
   count,
+  activeIndex,
   row,
 }: {
   columns: string[];
   variant: 'spans' | 'path' | 'stats';
   header?: (column: string) => ReactNode;
   count: number;
+  activeIndex?: number;
   row: (index: number) => ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const rowHeight = 30;
   const viewport = useVirtualizer({
     count,
     getScrollElement: () => ref.current,
-    estimateSize: () => 30,
+    estimateSize: () => rowHeight,
     overscan: 8,
   });
+  useLayoutEffect(() => {
+    if (activeIndex == null || activeIndex < 0 || activeIndex >= count) return;
+    const el = ref.current!;
+    const header = el.querySelector('thead')!.offsetHeight;
+    const y = activeIndex * rowHeight;
+    if (y < el.scrollTop || y + rowHeight + header > el.scrollTop + el.clientHeight)
+      el.scrollTop = y - (el.clientHeight - header - rowHeight) / 2;
+  }, [activeIndex, count]);
   const rows = viewport.getVirtualItems();
   const pad = (height: number) =>
     height > 0 ? (
@@ -148,7 +160,7 @@ export function Workspace({
   const [critical, overlay] = useState(false);
   const [measure, measureRange] = useState<TimeRange | null>(null);
   const [highlight, hover] = useState<string>();
-  const [request, jump] = useState<{ spanId: string; nonce: number }>();
+  const [request, jump] = useState<{ spanId: string; interval?: TimeRange }>();
   const [inspected, detail] = useState('');
   const [segment, chooseSegment] = useState(-1);
   const selected = useMemo(
@@ -179,10 +191,48 @@ export function Workspace({
   );
   const byAgent = useMemo(() => new Map(sessions.map((s) => [s.metadata.id, s])), [sessions]);
   const drag = useRef<number>(0);
+  function inspectSelected(s: Span) {
+    detail(s.id);
+    jump({ spanId: s.id });
+  }
   function focusSlice(s: Span) {
     select([s.id]);
-    detail(s.id);
-    jump((prev) => ({ spanId: s.id, nonce: (prev?.nonce ?? 0) + 1 }));
+    inspectSelected(s);
+    activate('Selection');
+  }
+  function showSegment(index: number) {
+    const cut = path.segments[index];
+    if (!cut) return;
+    chooseSegment(index);
+    select([cut.span.id]);
+    detail(cut.span.id);
+    jump({ spanId: cut.span.id, interval: { start: cut.start, end: cut.end } });
+  }
+  const cut = tab === 'Critical path' ? path.segments[segment] : undefined;
+  const onPath = cut && item?.id === cut.span.id ? cut : undefined;
+  function longestContribution(track: string, name: string) {
+    let best = -1;
+    for (const [index, part] of path.segments.entries()) {
+      if (
+        part.span.track === track &&
+        part.span.name === name &&
+        (best < 0 || part.duration > path.segments[best].duration)
+      )
+        best = index;
+    }
+    showSegment(best);
+  }
+  function showOperations(track: string, name: string) {
+    const matches = visible.flatMap((s) =>
+      s.spans.filter((op) => op.track === track && op.name === name),
+    );
+    if (!matches.length) return;
+    select(matches.map((s) => s.id));
+    const first = matches.reduce((a, b) => (a.startTime <= b.startTime ? a : b));
+    detail(first.id);
+    jump({ spanId: first.id });
+    compare('Spans');
+    activate('Selection');
   }
   function activate(next: Tab) {
     open(next);
@@ -308,7 +358,6 @@ export function Workspace({
             onFocus={(s) => {
               showThread(false);
               focusSlice(s);
-              activate('Selection');
             }}
           />
         </div>
@@ -320,7 +369,8 @@ export function Workspace({
         flows={flows}
         criticalSegments={segments}
         selectedIds={ids}
-        onSelectionChange={(next) => {
+        onSelectionChange={(next, focusId) => {
+          if (focusId) jump({ spanId: focusId });
           select(next);
           detail('');
           activate('Selection');
@@ -329,6 +379,7 @@ export function Workspace({
         onToggleCritical={() => (critical ? overlay(false) : activate('Critical path'))}
         highlightedId={highlight}
         focusRequest={request}
+        selectedSegment={onPath}
         measurement={measure}
         onMeasureChange={measureRange}
         onInspectSession={inspect}
@@ -423,8 +474,7 @@ export function Workspace({
                         load={load}
                         onHover={(v) => hover(v ?? undefined)}
                         onFocus={(s) => {
-                          detail(s.id);
-                          jump({ spanId: s.id, nonce: Date.now() });
+                          inspectSelected(s);
                           compare('Spans');
                         }}
                       />
@@ -434,6 +484,7 @@ export function Workspace({
                       <div className="selection-layout">
                         <Table
                           variant="spans"
+                          activeIndex={ordered.indexOf(item)}
                           count={selected.length}
                           columns={['Operation', 'Agent', 'Duration']}
                           row={(i) => {
@@ -445,11 +496,15 @@ export function Workspace({
                                 className={item === s ? 'selected' : ''}
                                 tabIndex={0}
                                 onKeyDown={(e) => {
-                                  if (e.key === 'Enter') detail(s.id);
+                                  if (e.key === 'Enter') {
+                                    inspectSelected(s);
+                                  }
                                 }}
                                 onMouseEnter={() => hover(s.id)}
                                 onMouseLeave={() => hover(undefined)}
-                                onClick={() => detail(s.id)}
+                                onClick={() => {
+                                  inspectSelected(s);
+                                }}
                               >
                                 <td title={TRACK_LABELS[s.track]}>
                                   <Dot name={s.name} track={s.track} />
@@ -501,16 +556,14 @@ export function Workspace({
                   <div className="critical-content">
                     <Table
                       variant="path"
+                      activeIndex={segment}
                       count={path.segments.length}
                       columns={['Start', 'Operation', 'Agent', 'Duration']}
                       row={(i) => {
                         const cut = path.segments[i],
                           s = lookup.get(cut.span.id) ?? cut.span;
                         const agent = byAgent.get(s.sessionId)?.metadata;
-                        const show = () => {
-                          chooseSegment(i);
-                          focusSlice(s);
-                        };
+                        const show = () => showSegment(i);
                         return (
                           <tr
                             key={i}
@@ -524,9 +577,16 @@ export function Workspace({
                             <td title={'Segment ' + (i + 1)}>
                               {duration(cut.start - range.start)}
                             </td>
-                            <td>
+                            <td title={s.name}>
                               <Dot name={s.name} track={s.track} />
-                              {s.name}
+                              {['error', 'failed'].includes(s.status) && (
+                                <b className="failed-op" aria-label="Failed">
+                                  ×
+                                </b>
+                              )}
+                              {s.cellWindow && s.language === 'bash' && s.code
+                                ? s.code.slice(0, 100)
+                                : s.name}
                             </td>
                             <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
                             <td>{duration(cut.duration)}</td>
@@ -534,18 +594,42 @@ export function Workspace({
                         );
                       }}
                     />
-                    {segment >= 0 && details ? (
+                    {onPath && details ? (
                       <div className="path-inspect">
-                        <button className="back-contributions" onClick={() => chooseSegment(-1)}>
-                          <ArrowLeft size={12} /> Path breakdown
-                        </button>
+                        <div className="segment-nav">
+                          <button className="back-contributions" onClick={() => chooseSegment(-1)}>
+                            <ArrowLeft size={12} /> Path breakdown
+                          </button>
+                          <span>{duration(onPath.duration)} on path</span>
+                          <button
+                            aria-label="Previous segment"
+                            disabled={segment === 0}
+                            onClick={() => showSegment(segment - 1)}
+                          >
+                            <ChevronLeft size={14} />
+                          </button>
+                          <button
+                            aria-label="Next segment"
+                            disabled={segment === path.segments.length - 1}
+                            onClick={() => showSegment(segment + 1)}
+                          >
+                            <ChevronRight size={14} />
+                          </button>
+                        </div>
                         {details}
                       </div>
                     ) : (
                       <div className="breakdown">
                         <strong>Time on path{path.statistics.length > 12 && ' · top 12'}</strong>
                         {path.statistics.slice(0, 12).map((stat) => (
-                          <div key={stat.track + ':' + stat.name}>
+                          <button
+                            key={stat.track + ':' + stat.name}
+                            title={
+                              'Jump to longest contribution · ' +
+                              TRACK_LABELS[stat.track as keyof typeof TRACK_LABELS]
+                            }
+                            onClick={() => longestContribution(stat.track, stat.name)}
+                          >
                             <span title={stat.name}>{stat.name}</span>
                             <Bar
                               track={stat.track}
@@ -554,14 +638,14 @@ export function Workspace({
                               scale={path.total}
                             />
                             <span>{duration(stat.total)}</span>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     )}
                   </div>
                 </div>
               )}
-              {tab === 'Statistics' && <Stats statistics={statistics} />}
+              {tab === 'Statistics' && <Stats onSelect={showOperations} statistics={statistics} />}
             </div>
           )}
         </section>
@@ -616,7 +700,13 @@ function Bar({
 
 const metrics = { Count: 'count', Total: 'total', Average: 'average', Longest: 'max' } as const;
 type Metric = keyof typeof metrics;
-function Stats({ statistics }: { statistics: ReturnType<typeof useEngineAnalysis>['statistics'] }) {
+function Stats({
+  statistics,
+  onSelect,
+}: {
+  onSelect?: (track: string, name: string) => void;
+  statistics: ReturnType<typeof useEngineAnalysis>['statistics'];
+}) {
   const [order, sort] = useState<{ column: Metric; ascending: boolean }>({
     column: 'Total',
     ascending: false,
@@ -656,7 +746,15 @@ function Stats({ statistics }: { statistics: ReturnType<typeof useEngineAnalysis
       row={(i) => {
         const stat = rows[i];
         return (
-          <tr key={stat.track + ':' + stat.name}>
+          <tr
+            key={stat.track + ':' + stat.name}
+            tabIndex={onSelect ? 0 : undefined}
+            title={onSelect ? 'Select matching spans' : undefined}
+            onClick={() => onSelect?.(stat.track, stat.name)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') onSelect?.(stat.track, stat.name);
+            }}
+          >
             <td title={stat.name}>
               <Dot name={stat.name} track={stat.track} />
               {stat.name}

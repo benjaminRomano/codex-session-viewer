@@ -26,7 +26,9 @@ Treat shared rollouts as sensitive. A file can include prompts, paths, code and 
 - **Latency.** Select multiple spans, measure an interval, compare operation
   statistics, or follow the critical path through child-agent completion joins.
   Review observed and unattributed time beside the path. Click a segment to
-  inspect its source. Sort statistics by count, total, average or longest
+  inspect its source, or a breakdown bar to jump to the longest contributing segment.
+  F and M focus and measure the selected segment. Select a Statistics row to
+  inspect all matching spans. Sort statistics by count, total, average or longest
   duration. Bars compare summed duration with the largest operation.
 - **Large histories.** Streaming WASM parsing, bounded worker concurrency, cached
   metadata and eager descendant loading keep indexing separate from interaction.

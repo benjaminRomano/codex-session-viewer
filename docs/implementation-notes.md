@@ -2,6 +2,10 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## Navigating from totals to evidence
+
+The path table previously centered the underlying span even when only a small part contributed. In the committed three-agent fixture one four-second code cell contributes two distinct sections. The breakdown now opens its longest section (500 ms). F frames that interval in 625 ms, M measures 500 ms, and the inspector retains the original four-second duration. Next and previous traverse Rust's chronological segments. Following a cell or communication link leaves segment inspection so the path duration cannot be applied to a different operation. A Statistics row selects occurrences with the same Rust track and name in scope. Bracket navigation also reveals collapsed destination agents.
+
 ## One async track for Code mode
 
 Separate cell and action partitions wasted height when their respective peaks occurred at different times. The scene now places cells and matched actions in one partition and reuses the shallowest available layer. Width, time, identity and evidence come from the original spans. A synthetic overlap test needs three layers where the separate partitions needed four. The Chrome regression selects the wrapper and two concurrent commands at the same timestamp, checks the continuous label background, then zooms to the selected action.

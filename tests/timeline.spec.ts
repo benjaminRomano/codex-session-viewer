@@ -265,7 +265,11 @@ test('flow visibility, linked navigation, agent scope, and turn filtering', asyn
   await expect(flows).toHaveAttribute('data-show-selected-flows', 'false');
   await page.keyboard.press('>');
   await expect(flows).toHaveAttribute('data-flow-mode', 'hidden');
+  const beforeFold = await flows.getAttribute('data-span-count');
+  await page.mouse.click(box.x + 16, box.y + box.group * 1.5 + 10 * box.lane);
+  await expect(flows).not.toHaveAttribute('data-span-count', beforeFold!);
   await page.keyboard.press(']');
+  await expect(flows).toHaveAttribute('data-span-count', beforeFold!);
   await expect(page.locator('.span-detail')).toContainText('Parser');
   await expect(flows).toHaveAttribute('data-flow-mode', 'selected');
   await expect(flows).toHaveAttribute('data-show-all-flows', 'false');
@@ -634,4 +638,50 @@ test('compare operation totals and inspect observed path contributions', async (
   await expect(dock.locator('.evidence')).toBeVisible();
   await dock.getByRole('button', { name: 'Path breakdown' }).click();
   await expect(dock.locator('.breakdown')).toBeVisible();
+});
+
+test('drill into a split critical contribution and select the operations behind a total', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const fixture = path.join(process.cwd(), 'tests/fixtures/rollouts');
+  await page
+    .locator('input[aria-label="Import session files"]')
+    .setInputFiles([
+      path.join(fixture, 'sessions', 'rollout-coordinator.jsonl'),
+      path.join(fixture, 'sessions', 'rollout-audit.jsonl'),
+      path.join(fixture, 'archived_sessions', 'rollout-review.jsonl'),
+    ]);
+  const canvas = page.getByTestId('timeline-canvas');
+  await expect(canvas).toHaveAttribute('data-agent-count', '3');
+  await page.keyboard.press('c');
+  const panel = page.locator('.details-panel');
+  const jump = panel
+    .locator('.breakdown button')
+    .filter({ hasText: 'functions.exec' })
+    .filter({ hasNotText: 'exec_command' });
+  await jump.click();
+  await expect(panel.locator('.path-table .selected')).toContainText('6.00 s');
+  await expect(panel.locator('.segment-nav')).toContainText('500 ms on path');
+  await expect(panel.locator('.span-detail')).toContainText('4.00 s');
+  await page.keyboard.press('f');
+  await expect.poll(() => windowDuration(page)).toBe(625);
+  await page.keyboard.press('m');
+  await expect(panel.locator('.measurement')).toContainText('500 ms');
+  await panel.getByLabel('Previous segment').click();
+  await expect(panel.locator('.span-detail')).toContainText('cargo test');
+  await expect(panel.locator('.segment-nav')).toContainText('1.00 s on path');
+  await panel.getByLabel('Previous segment').click();
+  await expect(panel.locator('.span-detail')).toContainText('Unexpected space');
+  await panel.getByLabel('Next segment').click();
+  await expect(panel.locator('.span-detail')).toContainText('cargo test');
+  await page.screenshot({ path: 'output/playwright/segment-navigation.png' });
+  await panel.getByRole('button', { name: 'Statistics' }).click();
+  await panel.locator('.stats-table tr').filter({ hasText: 'CommandExecution' }).press('Enter');
+  await expect(panel.locator('.details-tabs .active')).toHaveText('Selection (2)');
+  await expect(panel.locator('.spans-table')).toContainText('npm run lint');
+  await panel.locator('.spans-table tr').filter({ hasText: 'npm run lint' }).click();
+  await expect(panel.locator('.span-detail')).toContainText('Unexpected space');
+  await page.keyboard.press('f');
+  await expect.poll(() => windowDuration(page)).toBe(3625);
 });

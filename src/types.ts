@@ -90,6 +90,8 @@ export interface Span {
   processState?: string;
   timingLine?: number;
   elapsedMs?: number;
+  compactionResponseId?: string;
+  windowNumber?: number;
   usage?: {
     response: string;
     model?: string;

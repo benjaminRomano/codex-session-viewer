@@ -86,7 +86,7 @@ Every loaded agent session is a track group. Tracks are populated from recorded 
 | Track ID                           | Meaning and recorded evidence                                                                                                          |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `turns`                            | `task_started` / `turn_started` to `task_complete` / `turn_complete` or `turn_aborted`; open turns end at the last recorded timestamp. |
-| `inference`                        | Legacy internal name for recorded Reasoning lifecycle items only.                                                                      |
+| `inference`                        | Recorded reasoning lifecycle items and standalone reasoning text.                                                                      |
 | `gap`                              | Unattributed intervals after subtracting covered operations from the turn.                                                             |
 | `usage`                            | Instantaneous response or compaction accounting, keyed by response ID.                                                                 |
 | `commentary`, `assistant`, `final` | Recorded assistant messages by phase.                                                                                                  |
@@ -168,7 +168,30 @@ its named turn and does not clear a different active turn. Explicit overlapping
 turns and operation intervals remain intact. Diagnostics report missing terminal
 records.
 
-`ContextCompaction` item timestamps define its recorded elapsed duration. A
-`compacted` record instead marks the instantaneous history replacement. Its opaque
-replacement history is not rendered as prompt/output. Detail paging requires
-displayable content, so large ignored fields cannot offer empty pages.
+### Compaction and reasoning evidence
+
+The [compaction lifecycle item](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/protocol/src/items.rs#L553-L555)
+contains an item ID. Its enclosing start and completion events supply the
+`Compaction` span timing. A legacy `context_compacted` notification supplies only
+a point. The separate [history checkpoint](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/history/src/rollout_payload.rs#L506-L533)
+creates a `Context compacted` point at its write timestamp. When present,
+`message` supplies the checkpoint text, `window_number` becomes `windowNumber`
+and `compaction_response_id` becomes `compactionResponseId`. The viewer never
+replays replacement history or pages opaque content as a new prompt or result.
+
+The response ID identifies model-backed compaction. Only a separate
+`token_usage_record` with the exact response ID and no conflicting thread ID
+earns the `Compaction usage` label. Its reasoning token count measures tokens.
+It gives no request timing or explanation. Codex's [latest usage snapshot](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/history/src/lib.rs#L633-L642)
+can refer to an earlier response, so the viewer excludes it from usage points.
+The [request metadata](https://github.com/openai/codex/blob/48056df0e4609ead93c7224c0a0d15f8aa107ecb/codex-rs/core/src/responses_metadata.rs#L124-L136)
+contains trigger and reason fields absent from these rollout records. A nearby
+reasoning summary cannot establish why compaction occurred.
+
+A rich `Reasoning` item supplies lifecycle timing and recorded summary text.
+Standalone `event_msg.agent_reasoning`, `event_msg.agent_reasoning_raw_content`
+and `response_item.reasoning.summary` text appear as points. When a response
+summary and lifecycle item share an ID, the lifecycle controls timing in either
+record order. An empty or encrypted-only response contributes no text or
+request span. Without shared IDs the viewer preserves distinct observations,
+so the same summary may appear in multiple records.

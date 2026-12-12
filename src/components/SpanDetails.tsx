@@ -208,6 +208,18 @@ export function SpanDetails({
                 <dd>{formatDuration(turn.firstTokenMs)} from turn start</dd>
               </>
             )}
+            {span.windowNumber != null && (
+              <>
+                <dt>Window</dt>
+                <dd>{span.windowNumber}</dd>
+              </>
+            )}
+            {span.compactionResponseId && (
+              <>
+                <dt>Response</dt>
+                <dd>{span.compactionResponseId}</dd>
+              </>
+            )}
             {span.usage &&
               Object.entries(span.usage)
                 .filter(([, v]) => v != null)
@@ -253,7 +265,13 @@ export function SpanDetails({
             )}
             {page.output && span.track !== 'turns' && phase !== 'call' && (
               <details open>
-                <summary>{span.status === 'error' ? 'Error output' : 'Output'}</summary>
+                <summary>
+                  {span.track === 'context'
+                    ? 'Checkpoint'
+                    : span.status === 'error'
+                      ? 'Error output'
+                      : 'Output'}
+                </summary>
                 <PlainTextBlock text={page.output} className="output-block" />
               </details>
             )}

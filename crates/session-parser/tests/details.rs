@@ -434,3 +434,42 @@ fn browser_context_and_request_in_one_record_keep_the_request_label_and_full_sou
     assert_eq!(parsed["turns"][0]["sourceLine"], 3);
     assert_eq!(load(&input, json!({"sourceLine":3}))["prompt"], request);
 }
+
+#[test]
+fn recorded_summary_details_do_not_page_opaque_history() {
+    for (kind, payload) in [
+        (
+            "compacted",
+            json!({"message":"Summary","replacement_history":[{"type":"message","content":"x".repeat(150_000)}]}),
+        ),
+        (
+            "event_msg",
+            json!({"type":"agent_reasoning","text":"Summary"}),
+        ),
+        (
+            "response_item",
+            json!({"type":"reasoning","summary":[{"type":"summary_text","text":"Summary"}],"encrypted_content":"x".repeat(150_000)}),
+        ),
+    ] {
+        let input = json!({"type":kind,"payload":payload}).to_string() + "\n";
+        let result = load(&input, json!({"sourceLine":1,"pageSize":65536}));
+        assert_eq!(result["output"], "Summary");
+        assert_eq!(result["hasMore"], false);
+    }
+}
+
+#[test]
+fn checkpoint_message_pages_across_unicode_boundaries_without_replaying_history() {
+    let message = "Checkpoint 🦀 ".repeat(11_000);
+    let input = json!({"type":"compacted","payload":{"message":message,"replacement_history":[{"type":"message","content":"x".repeat(320_000)}]}}).to_string()+"\n";
+    let mut reconstructed = String::new();
+    for page in 0..3 {
+        let result = load(
+            &input,
+            json!({"sourceLine":1,"pageSize":65536,"offset":page*65536}),
+        );
+        reconstructed.push_str(result["output"].as_str().unwrap());
+        assert_eq!(result["hasMore"], page < 2);
+    }
+    assert_eq!(reconstructed, message);
+}

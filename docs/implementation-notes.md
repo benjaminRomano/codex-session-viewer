@@ -2,6 +2,10 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## Compaction and regression snapshots
+
+The [synthetic snapshot](trace-snapshots.md) runs in the existing WASM gate on PRs and main. Independent Rust assertions cover joins, partial histories and ordering. A one-millisecond intentional path change failed the comparison. Metadata version trace-v2-6 invalidates previous entries. [Compaction records](session-format.md) can establish a checkpoint, matched usage, or a timed lifecycle. Neither reasoning-token counts nor the checkpoint identify the compaction trigger.
+
 ## Full-page Thread
 
 The combined feed and per-agent view now share a single full-page entry point. Removing the concurrent turns strip freed space for agent tracks. Double-click the ruler to reset. The timeline stays mounted while hidden so a jump preserves zoom. Search covers indexed previews only. Chrome testing with 4,000 wrapping entries showed why the scroll test must track the row crossing the fold. The following row moves when the anchored message grows on narrow screens. Read both time bounds in one frame to avoid comparing different viewports during navigation.

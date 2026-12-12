@@ -1,7 +1,7 @@
 import { detailInput } from './record-index';
 import type { ParsedSession, SessionMetadata } from '../types';
 
-export const PARSER_VERSION = 'trace-v2-5';
+export const PARSER_VERSION = 'trace-v2-6';
 export interface ParseOptions {
   signal?: AbortSignal;
   onBytes?: (bytes: number) => void;

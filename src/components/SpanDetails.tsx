@@ -83,15 +83,21 @@ export function SpanDetails({
   span,
   session,
   load,
+  scopedDuration,
+  pathSegment,
   compact = false,
   phase,
 }: {
   span: Span;
   session?: ParsedSession;
   load: LoadDetail;
+  scopedDuration?: number;
+  pathSegment?: number;
   compact?: boolean;
   phase?: 'call' | 'result';
 }) {
+  const fullDuration = span.endTime - span.startTime;
+  const clipped = scopedDuration != null && scopedDuration < fullDuration;
   const [pages, setPages] = useState<SessionDetail[]>([]);
   const data = pages.at(-1);
   const [loading, setLoading] = useState(false);
@@ -194,8 +200,18 @@ export function SpanDetails({
                 </dd>
               </>
             )}
-            <dt>Duration</dt>
-            <dd>{formatDuration(span.endTime - span.startTime)}</dd>
+            {clipped && (
+              <>
+                <dt>In turn</dt>
+                <dd>{formatDuration(scopedDuration)}</dd>
+              </>
+            )}
+            <dt>
+              {clipped || (pathSegment != null && pathSegment < fullDuration)
+                ? 'Full duration'
+                : 'Duration'}
+            </dt>
+            <dd>{formatDuration(fullDuration)}</dd>
             {span.track === 'turns' && turn?.durationMs != null && (
               <>
                 <dt>Reported</dt>

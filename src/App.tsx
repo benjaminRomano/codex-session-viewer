@@ -197,6 +197,31 @@ export default function App() {
       return true;
     }
   });
+  const [compact, setCompact] = useState(() => matchMedia('(max-width: 820px)').matches);
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => {
+    const query = matchMedia('(max-width: 820px)');
+    const change = () => {
+      setCompact(query.matches);
+      setDrawer(false);
+    };
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  const showSidebar = compact && rootId ? drawer : sidebar;
+  const drawerOpen = compact && !!rootId && drawer;
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const dismiss = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setDrawer(false);
+      }
+    };
+    document.addEventListener('keydown', dismiss, true);
+    return () => document.removeEventListener('keydown', dismiss, true);
+  }, [drawerOpen]);
   const demoCache = useRef<ParsedSession[]>([]);
   const demoFiles = useRef(new Map<string, File>());
   const loadDetail = useCallback<LoadDetail>(
@@ -385,6 +410,7 @@ export default function App() {
       : undefined;
   const turn = focused?.turns.find((t) => t.id === turnId);
   function focusSession(id: string) {
+    setDrawer(false);
     setEvidence(undefined);
     setFocusId(id);
     setTurnId('');
@@ -638,9 +664,10 @@ export default function App() {
       <header className="app-header">
         <button
           className="brand"
-          onClick={() => setSidebar(!sidebar)}
+          onClick={() => (compact && rootId ? setDrawer(!drawer) : setSidebar(!sidebar))}
           title="Toggle sidebar"
-          aria-label={sidebar ? 'Collapse sidebar' : 'Expand sidebar'}
+          aria-expanded={showSidebar}
+          aria-label={showSidebar ? 'Collapse sidebar' : 'Expand sidebar'}
         >
           <Activity size={23} />
           <strong>Codex</strong>
@@ -705,7 +732,7 @@ export default function App() {
         </div>
       </header>
       <div className="workspace">
-        {sidebar && (
+        {showSidebar && (
           <Sidebar
             entries={entries}
             sessions={sessions}
@@ -725,6 +752,7 @@ export default function App() {
             onBack={backToSessions}
             onFocus={focusSession}
             onTurn={(t) => {
+              setDrawer(false);
               setEvidence(undefined);
               setTurnId(t?.id ?? '');
             }}
@@ -735,7 +763,14 @@ export default function App() {
             onExport={exportIndex}
           />
         )}
-        <main className="main-panel">
+        {drawerOpen && (
+          <button
+            className="drawer-scrim"
+            aria-label="Close sidebar"
+            onClick={() => setDrawer(false)}
+          />
+        )}
+        <main className="main-panel" inert={drawerOpen}>
           {error && (
             <div className="error-banner" role="alert">
               {error}

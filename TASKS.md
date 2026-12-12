@@ -25,4 +25,6 @@
 - [x] Count observed tool failures offline and jump from cached rule scores to matching spans.
 - [x] Batch large-directory updates and exercise an oversized metadata cache in CI.
 - [x] Keep dense multi-selections legible with the selected operation color and visible failure marks.
+- [x] Preserve Thread reading position and filters, expose observed context durations, make narrow layouts usable and align failure hit targets with their markers.
+- [x] Page large code-cell action lists and distinguish time in a turn from an operation’s full duration.
 - [ ] Verify the next main deployment in Chrome, including segment navigation and statistics selection.

@@ -4,10 +4,19 @@ import { partitionLanes, firstVisibleSpan } from './perfetto';
 export const groupHeight = 22,
   laneHeight = 22,
   labelWidth = 150;
+export const failureRadius = 6;
+
+// Keep short failures centered on their time even when selection widens the outline.
+export function failureCenter(status: string, start: number, end: number) {
+  if (status !== 'error' && status !== 'failed') return undefined;
+  return Math.max((start + end) / 2, end - failureRadius);
+}
+
 type Row = {
   y: number;
   label: string;
   agent: string;
+  agentName: string;
   group: boolean;
   band?: { top: number; bottom: number };
   items: Span[];
@@ -23,7 +32,15 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
     const agent = m.id;
     const name =
       m.agentName || m.agentPath?.split('/').at(-1) || (m.parentId ? m.title : 'Main agent');
-    rows.push({ agent, y: height, label: name, group: true, items: [], height: groupHeight });
+    rows.push({
+      agent,
+      agentName: name,
+      y: height,
+      label: name,
+      group: true,
+      items: [],
+      height: groupHeight,
+    });
     height += groupHeight;
     if (folded.has(agent)) continue;
     const buckets = new Map<string, Span[]>();
@@ -53,6 +70,7 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
       for (const lane of lanes) {
         rows.push({
           agent,
+          agentName: name,
           y: height,
           label: TRACK_LABELS[track],
           group: false,

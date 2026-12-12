@@ -16,7 +16,7 @@ import {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { sliceColor } from '../lib/perfetto';
 import { Timeline } from './Timeline';
-import { SessionLog } from './SessionLog';
+import { SessionLog, type ThreadBookmark } from './SessionLog';
 import { SpanDetails, type LoadDetail } from './SpanDetails';
 import { formatDuration as duration, useEngineAnalysis } from '../lib/engine';
 import { TRACK_LABELS, type ParsedSession, type TimeRange, type Span, type Turn } from '../types';
@@ -98,6 +98,73 @@ function Table({
   );
 }
 
+function CellActions({
+  actions,
+  focus,
+  hover,
+}: {
+  actions: Span[];
+  focus: (span: Span) => void;
+  hover: (id?: string) => void;
+}) {
+  const pageSize = 4;
+  const [start, setStart] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const paged = actions.length > pageSize;
+  const end = Math.min(start + pageSize, actions.length);
+  return (
+    <div className="cell-actions">
+      {paged ? (
+        <div className="cell-nav">
+          <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            {actions.length} recorded actions · matched by time
+          </button>
+          {expanded && (
+            <>
+              <span>
+                {start + 1}–{end}
+              </span>
+              <button
+                aria-label="Previous cell actions"
+                disabled={!start}
+                onClick={() => setStart(start - pageSize)}
+              >
+                <ChevronLeft size={13} />
+              </button>
+              <button
+                aria-label="Next cell actions"
+                disabled={end >= actions.length}
+                onClick={() => setStart(end)}
+              >
+                <ChevronRight size={13} />
+              </button>
+            </>
+          )}
+        </div>
+      ) : (
+        <strong>
+          {actions.length
+            ? 'Recorded actions during this cell · matched by time'
+            : 'No individually timed actions matched this cell'}
+        </strong>
+      )}
+      {(!paged || expanded) &&
+        actions.slice(start, end).map((op) => (
+          <button
+            key={op.id}
+            onClick={() => focus(op)}
+            onMouseEnter={() => hover(op.id)}
+            onMouseLeave={() => hover()}
+          >
+            <span>{op.language === 'bash' ? op.code || op.name : op.name}</span>
+            {duration(op.endTime - op.startTime)}
+          </button>
+        ))}
+    </div>
+  );
+}
+
 function cohort(sessions: ParsedSession[], id: string) {
   const children = new Map(sessions.map((s) => [s.metadata.id, new Set(s.metadata.childIds)]));
   for (const { metadata: m } of sessions) if (m.parentId) children.get(m.parentId)?.add(m.id);
@@ -167,6 +234,7 @@ export function Workspace({
   const [request, jump] = useState<{ spanId: string; interval?: TimeRange } | undefined>(() =>
     initialSelection && ids.length ? { spanId: ids[0] } : undefined,
   );
+  const bookmark = useRef<ThreadBookmark>({});
   const [inspected, detail] = useState('');
   const [segment, chooseSegment] = useState(-1);
   const selected = useMemo(
@@ -252,41 +320,30 @@ export function Workspace({
   const related = flows.filter(
     (f) => item && (item.id === f.sourceSpanId || item.id === f.targetSpanId),
   );
+  // Match the statistics engine's turn clipping without changing the source spans.
+  function inScope(start: number, end: number) {
+    return turn
+      ? Math.max(0, Math.min(end, range.end) - Math.max(start, range.start))
+      : end - start;
+  }
   const cellOps = useMemo(
     () =>
       item?.track === 'code'
-        ? (byAgent.get(item.sessionId)?.spans.filter((s) => s.cellWindow === item.id) ?? [])
+        ? (byAgent
+            .get(item.sessionId)
+            ?.spans.filter((s) => s.cellWindow === item.id && lookup.has(s.id)) ?? [])
         : [],
-    [item, byAgent],
+    [item, byAgent, lookup],
   );
   const cell = item?.cellWindow ? lookup.get(item.cellWindow) : undefined;
   const details = item && (
-    <div className="inspector">
+    <div key={item.id} className="inspector">
       {cell && (
         <button className="edge" onClick={() => focusSlice(cell)}>
           ↑ Code cell · matched by time
         </button>
       )}
-      {item.track === 'code' && (
-        <div className="cell-actions">
-          <strong>
-            {cellOps.length
-              ? 'Recorded actions during this cell · matched by time'
-              : 'No individually timed actions matched this cell'}
-          </strong>
-          {cellOps.map((op) => (
-            <button
-              key={op.id}
-              onClick={() => focusSlice(op)}
-              onMouseEnter={() => hover(op.id)}
-              onMouseLeave={() => hover(undefined)}
-            >
-              <span>{op.language === 'bash' ? op.code || op.name : op.name}</span>
-              {duration(op.endTime - op.startTime)}
-            </button>
-          ))}
-        </div>
-      )}
+      {item.track === 'code' && <CellActions actions={cellOps} focus={focusSlice} hover={hover} />}
       {related.map((link) => {
         const incoming = item.id === link.targetSpanId;
         const target = lookup.get(incoming ? link.sourceSpanId : link.targetSpanId);
@@ -300,7 +357,13 @@ export function Workspace({
           </button>
         );
       })}
-      <SpanDetails key={item.id} span={item} session={byAgent.get(item.sessionId)} load={load} />
+      <SpanDetails
+        span={item}
+        session={byAgent.get(item.sessionId)}
+        load={load}
+        scopedDuration={turn ? inScope(item.startTime, item.endTime) : undefined}
+        pathSegment={onPath?.duration}
+      />
     </div>
   );
   return (
@@ -358,6 +421,7 @@ export function Workspace({
           <SessionLog
             scopeKey={id + ':' + turn?.id}
             fullPage
+            bookmark={bookmark.current}
             sessions={visible}
             load={load}
             onHover={() => {}}
@@ -468,8 +532,10 @@ export function Workspace({
                       <span>
                         {subset.length} agent{subset.length === 1 ? '' : 's'} ·{' '}
                         {duration(
-                          ordered.reduce((v, s) => Math.max(v, s.endTime), ordered[0].endTime) -
+                          inScope(
                             ordered[0].startTime,
+                            ordered.reduce((v, s) => Math.max(v, s.endTime), ordered[0].endTime),
+                          ),
                         )}{' '}
                         elapsed
                       </span>
@@ -492,7 +558,7 @@ export function Workspace({
                           variant="spans"
                           activeIndex={ordered.indexOf(item)}
                           count={selected.length}
-                          columns={['Operation', 'Agent', 'Duration']}
+                          columns={['Operation', 'Agent', turn ? 'In turn' : 'Duration']}
                           row={(i) => {
                             const s = ordered[i];
                             const agent = byAgent.get(s.sessionId)?.metadata;
@@ -522,7 +588,7 @@ export function Workspace({
                                     : s.name.replace(/^(functions|collaboration)[.]/, '')}
                                 </td>
                                 <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
-                                <td>{duration(s.endTime - s.startTime)}</td>
+                                <td>{duration(inScope(s.startTime, s.endTime))}</td>
                               </tr>
                             );
                           }}

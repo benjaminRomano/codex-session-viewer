@@ -2,6 +2,16 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## Final clarity review
+
+The Thread page previously reset to All agents after every timeline jump. The current workspace now holds a transient filter and virtual-scroll bookmark, discarded on a scope change. Expanded content unmounts when switching away. The synthetic Chrome test follows a command after scrolling 4,000 px through filtered agent results. Context and reasoning entries show duration only for recorded positive intervals.
+
+The canvas uses the same failure marker geometry for paint and hit testing. An adjoining span previously intercepted clicks on a short failure. Long tracks keep their agent name in the ruler after the group header scrolls away. On narrow screens the sidebar opens above the timeline and the path table stacks above the inspector. Earlier the 680 px application minimum clipped the viewport.
+
+The cell inspector initially mounted every matched operation above the evidence. Cells with more than four actions now offer a collapsed, paged list. The selection table clips durations to the turn just as the Rust statistics do. A synthetic fixture verifies 1.90 s in scope for a 2.90 s command. The inspector retains the full duration.
+
+Chrome requested a missing favicon on uninstrumented loads. Adding the icon from React was too late. A small inline SVG in the document prevents that request. The packager compares the icon to the reviewed document source, rejecting a changed inline icon and keeping the existing root-relative asset checks. The production-style preview passed with no console errors at 390, 900, 1,140 and 1,440 px.
+
 ## Dense command selections
 
 In the six-agent Chrome workload, selecting the 4,802 commands in Statistics expanded every mark to 12 px plus a dark outline. The repeated outlines covered the command colors. In a group, spans shorter than 12 px now keep their ordinary display width and selected Perfetto color. The focused item and individual selections keep the larger outline. Chrome reported only 1,001 pixels within two RGB units of the expected selection color before the change. The regression requires over 5,000 at the desktop test size and checks the selected count. Failure markers still render last.

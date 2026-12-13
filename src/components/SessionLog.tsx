@@ -236,6 +236,10 @@ function LogFeed({
   const hoverCallback = useRef(onHover);
   hoverCallback.current = onHover;
   const getItemKey = useCallback((index: number) => items[index].entry.id, [items]);
+  const destination = useMemo(
+    () => (selectedId ? items.findIndex((item) => item.span.id === selectedId) : -1),
+    [items, selectedId],
+  );
   const retainedIndexes = useMemo(
     () =>
       [expansion.current, expansion.previous]
@@ -245,13 +249,19 @@ function LogFeed({
   );
   const rangeExtractor = useCallback(
     (range: Range) => {
+      const rows = defaultRangeExtractor(range);
+      // Mount the destination before changing scrollTop. Otherwise a distant
+      // jump exposes an empty frame while React mounts the new range.
+      if (destination >= 0 && selectedId !== followed.current) {
+        rows.push(
+          ...defaultRangeExtractor({ ...range, startIndex: destination, endIndex: destination }),
+        );
+      }
       // Retain the expanded payload when it leaves the viewport. Its predecessor
       // stays mounted collapsed so ResizeObserver can remove its former height.
-      return [...new Set([...defaultRangeExtractor(range), ...retainedIndexes])].sort(
-        (a, b) => a - b,
-      );
+      return [...new Set([...rows, ...retainedIndexes])].sort((a, b) => a - b);
     },
-    [retainedIndexes],
+    [retainedIndexes, destination, selectedId, followed],
   );
   const saved = bookmark?.position?.key === feedKey ? bookmark?.position : undefined;
   // The dock wraps command previews onto a second line. Reserve that space
@@ -311,11 +321,10 @@ function LogFeed({
         const visible = Math.min(row.bottom, viewport.bottom) - Math.max(row.top, viewport.top);
         if (visible >= Math.min(20, row.height)) return;
       }
-      const index = items.findIndex((item) => item.span.id === selectedId);
-      if (index !== -1) virtualizer.scrollToIndex(index, { align: 'center' });
+      if (destination >= 0) virtualizer.scrollToIndex(destination, { align: 'center' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [selectedId, followed, items, virtualizer]);
+  }, [selectedId, followed, destination, virtualizer]);
 
   // Save measured heights only on navigation.
   useLayoutEffect(() => {

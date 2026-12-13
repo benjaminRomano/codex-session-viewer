@@ -121,16 +121,14 @@ test('Split links Thread and trace in both directions and keeps navigation usabl
   await expect(panel.getByRole('separator')).toHaveAttribute('aria-orientation', 'horizontal');
 });
 
-test('a search jump never draws one tool row over another in narrow Split view', async ({
-  page,
-}) => {
+test('a search jump keeps narrow Split rows contiguous on every frame', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 820 });
   await example(page);
   await button(page, 'Split view').click();
   await page.keyboard.press('/');
   await page.getByLabel('Action name').selectOption('CommandExecution');
-  // Waiting for the destination misses a transient overlap during the jump.
-  const overlap = await button(page, 'Next match').evaluate(async (next) => {
+  // A check at the destination misses transient gaps and overlaps during the jump.
+  const discontinuity = await button(page, 'Next match').evaluate(async (next) => {
     (next as HTMLButtonElement).click();
     const list = document.querySelector('.session-log-scroll')!;
     const viewport = list.getBoundingClientRect();
@@ -141,13 +139,14 @@ test('a search jump never draws one tool row over another in narrow Split view',
       for (const row of list.querySelectorAll('.session-log-virtual-row')) {
         const rect = row.getBoundingClientRect();
         if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
-        worst = Math.max(worst, bottom - Math.max(rect.top, viewport.top));
+        worst = Math.max(worst, Math.abs(bottom - Math.max(rect.top, viewport.top)));
         bottom = rect.bottom;
       }
+      worst = Math.max(worst, viewport.bottom - bottom);
     }
     return worst;
   });
-  expect(overlap).toBeLessThanOrEqual(1);
+  expect(discontinuity).toBeLessThanOrEqual(1);
   await expect(page.locator('.session-log-entry[aria-current=true]').first()).toBeInViewport();
 });
 

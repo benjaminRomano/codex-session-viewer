@@ -31,4 +31,4 @@
 - [x] Keep the timeline compact, retain sidebar navigation and make the agent tree independently collapsible.
 - [x] Reserve a resizable right column or dock below the timeline. Support a linked Thread beside the trace and keep full-page Thread.
 - [x] Highlight, step through, isolate and select matches by action, command, agent and failure status.
-- [ ] Verify the dock and Find release through main CI and a live synthetic Chrome run.
+- [x] Verified the dock and Find in [main CI and production](https://github.com/benjaminRomano/codex-session-viewer/actions/runs/49155652274) at f067da0. See the [live Chrome measurements](docs/implementation-notes.md#stable-dock-and-action-search).

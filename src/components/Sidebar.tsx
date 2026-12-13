@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronRight,
   Download,
   Bot,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { ParsedSession, SessionEntry, Turn } from '../types';
 import { formatDuration } from '../lib/engine';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { SessionInfo } from './SessionInfo';
 export interface SidebarProps {
   entries: SessionEntry[];
@@ -70,7 +71,25 @@ export function descendantCounts(entries: SessionEntry[]) {
     }),
   );
 }
+const treePreference = 'codex-viewer:agent-tree';
 export function Sidebar(p: SidebarProps) {
+  const treeId = useId();
+  const [treeOpen, setTreeOpen] = useState(() => {
+    try {
+      return localStorage.getItem(treePreference) !== 'collapsed';
+    } catch {
+      return true;
+    }
+  });
+  function toggleTree() {
+    setTreeOpen(!treeOpen);
+    try {
+      localStorage.setItem(treePreference, treeOpen ? 'collapsed' : 'expanded');
+    } catch {
+      // The disclosure still works when browser storage is disabled.
+    }
+  }
+  const treeAction = treeOpen ? 'Collapse agent tree' : 'Expand agent tree';
   const [infoId, setInfoId] = useState('');
   const root = p.sessions.find((s) => s.metadata.id === p.rootId);
   const focused = p.sessions.find((s) => s.metadata.id === p.focusId) ?? root;
@@ -194,9 +213,24 @@ export function Sidebar(p: SidebarProps) {
             <ArrowLeft size={14} /> All sessions
           </button>
           <div className="scope-toolbar">
-            <span>
-              {p.sessions.length} agent{p.sessions.length !== 1 && 's'}
-            </span>
+            {ordered.length > 1 ? (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={treeAction}
+                title={treeAction}
+                aria-expanded={treeOpen}
+                aria-controls={treeId}
+                onClick={toggleTree}
+              >
+                {treeOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                {p.sessions.length} agents
+              </button>
+            ) : (
+              <span>
+                {p.sessions.length} agent{p.sessions.length !== 1 && 's'}
+              </span>
+            )}
             {root && (
               <button
                 className="icon-button"
@@ -221,7 +255,11 @@ export function Sidebar(p: SidebarProps) {
               <Layers size={14} />
               <span>Whole session</span>
             </button>
-            <div className={`agent-tree ${ordered.length < 2 ? 'empty' : ''}`}>
+            <div
+              id={treeId}
+              hidden={!treeOpen}
+              className={`agent-tree ${ordered.length < 2 ? 'empty' : ''}`}
+            >
               {ordered
                 .filter(({ session }) => session.metadata.id !== p.rootId)
                 .map(({ session: s, depth }) => (

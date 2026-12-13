@@ -129,6 +129,7 @@ try {
   const method = page.getByLabel('Method');
   const archive = page.getByLabel('Archive filter');
   await page.locator('.session-row').nth(1).waitFor();
+  assert.equal(page.workers().length, 0, 'Native listing should not start browser workers');
   await pause();
   await archive.selectOption('archived');
   await page.locator('.session-row').filter({ hasText: 'Check the release' }).waitFor();

@@ -218,7 +218,13 @@ export class SessionStore {
   private scanAbort?: AbortController;
   private detailAbort?: AbortController;
 
-  constructor(private readonly parser: ParserService = new ParserPool()) {
+  // The native host parses its own rollouts. Start browser workers only when
+  // a file actually needs parsing, including when switching away from the host.
+  private get parser(): ParserService {
+    return (this.service ??= new ParserPool());
+  }
+
+  constructor(private service?: ParserService) {
     try {
       const raw = globalThis.localStorage?.getItem(CACHE_KEY);
       const cached = raw && (JSON.parse(raw) as CacheData);
@@ -677,12 +683,12 @@ export class SessionStore {
     options: ParseOptions = {},
   ): Promise<SessionDetail> {
     this.detailAbort?.abort();
-    if (!this.parser.loadDetails)
-      throw new Error('Full selected details are unavailable in this parser.');
     const entry = this.entries.get(sessionId);
     const ref = entry && this.refs.get(entry.path);
     if (entry && this.host) return this.host.detail(entry.path, selector, options.signal);
     if (!ref) throw new Error('The selected session is not available in this directory.');
+    if (!this.parser.loadDetails)
+      throw new Error('Full selected details are unavailable in this parser.');
     const controller = new AbortController();
     this.detailAbort = controller;
     const externalAbort = () => controller.abort();
@@ -732,7 +738,7 @@ export class SessionStore {
 
   dispose(): void {
     this.cancel();
-    this.parser.dispose?.();
+    this.service?.dispose?.();
   }
 
   private async readTrace(ref: FileRef, signal: AbortSignal) {

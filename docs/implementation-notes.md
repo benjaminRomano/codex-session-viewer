@@ -14,6 +14,18 @@ A first attempt to reveal a selection after clearing Thread filters checked the 
 
 External Chrome verified a fixed trace width and exact zoom bounds through selection, clearing, panel tabs, divider changes and docking. The synthetic six-file test highlights 4,802 actions in a 9,665-span trace, follows the final result in the virtual list, and selects all matches without mounting the full table. Narrow and desktop previews used synthetic data only.
 
+[PR #42](https://github.com/benjaminRomano/codex-session-viewer/pull/42) passed both platform jobs, browser verification and the release gate. [Main run 49155652274](https://github.com/benjaminRomano/codex-session-viewer/actions/runs/49155652274) published and verified f067da0. External Chrome against production passed the linked-turn smoke test, four-agent walkthrough and six-agent selection test. All examples were synthetic. The local run passed 84 frontend, 79 Rust and 38 Chrome tests, plus native/WASM parity and separate grading checks.
+
+For interactive timing, open the six-agent example with Split and Find in a 1,440 × 940 Chrome window. Starting from All actions, select CommandExecution, enable Only matches, then disable Only matches. Check for 4,802 matches, 4,802 visible slices and 9,665 restored slices respectively. The production run discarded two warmups, then measured 20 cycles from dispatch through the second animation frame after each action. The figures include frame scheduling and React updates. They exclude file loading and the initial Find index build.
+
+| Action                      |  Median |     p95 |
+| --------------------------- | ------: | ------: |
+| Highlight matching commands | 33.4 ms | 34.8 ms |
+| Show only matching commands | 33.3 ms | 34.7 ms |
+| Restore all tracks          | 32.6 ms | 34.3 ms |
+
+The local 2,000-file synthetic Chrome catalog measured 188 ms cold and 56 ms warm, with 2,000 warm cache hits. The preceding release measured 187 ms and 62 ms on the same benchmark. These are medians of three trials on one machine. The dock change leaves the loading pipeline unchanged.
+
 ## Final clarity review
 
 The Thread page previously reset to All agents after every timeline jump. The current workspace now holds a transient filter and virtual-scroll bookmark, discarded on a scope change. Expanded content unmounts when switching away. The synthetic Chrome test follows a command after scrolling 4,000 px through filtered agent results. Context and reasoning entries show duration only for recorded positive intervals.

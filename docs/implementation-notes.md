@@ -14,6 +14,8 @@ The local grader now retains its selection across dialog closes. The synthetic r
 
 The first release candidate also stalled intermittently during a fresh local Chrome launch. Forty fresh contexts in one browser passed. Fresh browser processes reproduced a pending catalog request while four unnecessary parser workers started. The native host handles listing, traces and details directly, so the store now creates the worker pool only on first use of file parsing. The grader walkthrough checks for zero workers at native listing. Fifteen fresh launches and five complete grading runs passed after this change. These runs did not isolate the underlying network stall conclusively.
 
+Deferring workers exposed a flaw in the stale WASM test. Its wildcard intercepted Vite's JavaScript module at `session_parser_bg.wasm?import&url`. The worker could fail to import before the binary initializer ran. The network trace showed the injected HTML on that module and successful responses on every real binary. Matching the binary URL alone restored the intended stale-response test in six consecutive Chrome runs.
+
 ## Stable dock and action search
 
 The viewer starts with the bottom dock. Split opens Thread at the right when space permits. A 420 px default column leaves a 778 px trace with the navigation open at 1,440 px. The resize limit protects at least 480 px of timeline. Below 836 px of available workspace, the viewer stacks the dock without overwriting the saved placement. An explicitly closed right dock returns to collapsed bottom mode so subsequent selections cannot shrink the trace unexpectedly. A change of placement scales the plot to fit the same time window. Tab changes and clearing a selection leave the reserved width intact.

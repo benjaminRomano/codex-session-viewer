@@ -33,6 +33,7 @@ export interface SidebarProps {
   onTurn: (turn: Turn | undefined) => void;
   busy: boolean;
   scanning: boolean;
+  standalone: boolean;
   demo: boolean;
   onRefresh: () => void;
   onExport: () => void;
@@ -44,14 +45,18 @@ function agentName(session: ParsedSession, rootId: string) {
     (session.metadata.id === rootId ? 'Main agent' : 'Agent')
   );
 }
-export function topLevelSessions(entries: SessionEntry[]) {
+export function topLevelSessions(entries: SessionEntry[], standalone = false) {
   const children = new Set(entries.flatMap((s) => s.childIds.filter((id) => id !== s.id)));
-  return entries.filter(
+  const present = standalone ? new Set(entries.map((s) => s.id)) : undefined;
+  const roots = entries.filter(
     (s) =>
-      !s.parentId &&
       !children.has(s.id) &&
-      (s.agentPath?.split('/').filter(Boolean).length ?? 0) <= 1,
+      (present
+        ? !s.parentId || !present.has(s.parentId)
+        : !s.parentId && (s.agentPath?.split('/').filter(Boolean).length ?? 0) <= 1),
   );
+  // Explicitly chosen files remain inspectable even with cyclic or incomplete lineage.
+  return standalone && !roots.length ? entries : roots;
 }
 /** Count unique descendants in the engine-provided index relationships. */
 export function descendantCounts(entries: SessionEntry[]) {
@@ -93,7 +98,7 @@ export function Sidebar(p: SidebarProps) {
   const [infoId, setInfoId] = useState('');
   const root = p.sessions.find((s) => s.metadata.id === p.rootId);
   const focused = p.sessions.find((s) => s.metadata.id === p.focusId) ?? root;
-  const roots = useMemo(() => topLevelSessions(p.entries), [p.entries]);
+  const roots = useMemo(() => topLevelSessions(p.entries, p.standalone), [p.entries, p.standalone]);
   const filtered = useMemo(() => {
     const query = p.query.toLowerCase();
     return roots.filter(
@@ -199,6 +204,9 @@ export function Sidebar(p: SidebarProps) {
               <button className="more-sessions" onClick={p.onMore}>
                 Show 100 more
               </button>
+            )}
+            {!!p.entries.length && !filtered.length && (
+              <div className="sidebar-empty">No matching sessions.</div>
             )}
             {!p.entries.length && (
               <div className="sidebar-empty">

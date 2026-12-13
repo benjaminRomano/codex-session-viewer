@@ -32,3 +32,7 @@
 - [x] Reserve a resizable right column or dock below the timeline. Support a linked Thread beside the trace and keep full-page Thread.
 - [x] Highlight, step through, isolate and select matches by action, command, agent and failure status.
 - [x] Verified the dock and Find in [main CI and production](https://github.com/benjaminRomano/codex-session-viewer/actions/runs/49155652274) at f067da0. See the [live Chrome measurements](docs/implementation-notes.md#stable-dock-and-action-search).
+- [x] Record and inspect synthetic Chrome workflows across catalog, links, navigation, Thread, path, large selections, narrow layouts and local grading. [Interaction review](docs/implementation-notes.md#interaction-review) includes the frame-level regression.
+- [x] Consolidate source loading, shortcut help and repeated catalog tests. Remove stale controls, dead styles and repeated work in Thread and critical-path navigation.
+
+The [Verify workflow](https://github.com/benjaminRomano/codex-session-viewer/actions/workflows/ci.yml) tracks the remaining release checks for each change. Require a passing main gate and production verification before handoff.

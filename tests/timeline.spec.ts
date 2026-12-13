@@ -84,6 +84,12 @@ test('canvas multiselection, highlighted code, area selection, and measurement',
   const selectionCount = await page.locator('.details-tabs').innerText();
   expect(Number(selectionCount.match(/Selection \((\d+)\)/)?.[1])).toBeGreaterThan(3);
   await page.screenshot({ path: 'output/playwright/timeline-selection.png' });
+  await page.mouse.move(code.x, code.y);
+  await page.mouse.down();
+  await page.mouse.move(shell.x, shell.y);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('.details-tabs')).not.toContainText('Selection (');
   expect(errors).toEqual([]);
 });
 
@@ -157,9 +163,9 @@ test('Perfetto keyboard and pointer zoom, pan, fit, ruler, and shortcuts', async
   await expect.poll(() => windowDuration(page)).toBeCloseTo(full * 0.86, 1);
   await page.keyboard.press('f');
   await expect.poll(() => windowDuration(page)).toBe(full);
-  await expect(page.locator('.timeline-overview')).toHaveCount(0);
   await page.keyboard.press('?');
-  await expect(page.locator('.timeline-help')).toContainText('Drag selects across tracks');
+  await expect(page.locator('.shortcut-popover')).toContainText('Select spans across tracks');
+  await expect(page.getByLabel('Keyboard shortcuts')).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('F centers the selection at 80% width and hover shows only duration and name', async ({
@@ -170,7 +176,6 @@ test('F centers the selection at 80% width and hover shows only duration and nam
   const code = box.at(22, 3);
   await page.mouse.move(code.x, code.y);
   await expect(page.getByRole('tooltip')).toHaveText('8.00 s functions.exec');
-  await expect(page.getByRole('tooltip')).not.toContainText('complete');
   await page.mouse.click(code.x, code.y);
   await page.keyboard.press('f');
   await expect.poll(() => windowDuration(page)).toBe(10000);
@@ -183,12 +188,16 @@ test('F centers the selection at 80% width and hover shows only duration and nam
     String(Date.parse('2026-09-07T20:00:27Z')),
   );
   await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await page.mouse.click(code.x, code.y + box.lane, { button: 'middle' });
+  await expect(page.locator('.details-tabs')).toContainText('Selection (1)');
   await page.keyboard.press('f');
   expect(await windowDuration(page)).toBe(10000);
   await page.screenshot({ path: 'output/playwright/timeline-focus-selection.png' });
   await page.keyboard.press('Escape');
   await page.keyboard.press('f');
   await expect.poll(() => windowDuration(page)).toBe(108000);
+  await page.mouse.dblclick(code.x, code.y);
+  await expect.poll(() => windowDuration(page)).toBe(10000);
 });
 
 test('flow visibility, linked navigation, agent scope, and turn filtering', async ({ page }) => {
@@ -275,8 +284,11 @@ test('flow visibility, linked navigation, agent scope, and turn filtering', asyn
   await expect(flows).toHaveAttribute('data-show-all-flows', 'false');
   await page.keyboard.press('[');
   await expect(page.locator('.span-detail-title')).toContainText('spawn_agent');
-  await page.locator('.agent-scope-row').filter({ hasText: 'Parser' }).click();
-  await expect(page.getByTestId('timeline-canvas')).toHaveAttribute('data-agent-count', '1');
+  await flows.focus();
+  await page.keyboard.press(']');
+  await expect(page.locator('.span-detail')).toContainText('Parser');
+  await flows.press('Enter');
+  await expect(flows).toHaveAttribute('data-agent-count', '1');
   await expect(page.getByRole('button', { name: 'Back to main session' })).toBeVisible();
   await page.getByRole('button', { name: 'Back to main session' }).click();
   await expect(page.getByTestId('timeline-canvas')).toHaveAttribute('data-agent-count', '4');
@@ -502,6 +514,7 @@ test('focused canvas supports keyboard selection without a duplicate span list',
   await page.keyboard.press('Shift+ArrowRight');
   await expect(page.locator('.details-tabs')).toContainText('Selection (2)');
   await page.keyboard.press('End');
+  await page.keyboard.press('Shift+ArrowRight');
   await expect(page.locator('.details-tabs')).toContainText('Selection (1)');
   await page.keyboard.press('Escape');
   await expect(page.locator('.details-tabs')).not.toContainText('Selection (');

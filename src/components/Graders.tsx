@@ -27,27 +27,46 @@ const blank: Grader = { name: '', kind: 'literal', prompt: '' };
 const pageSize = 40;
 export function Graders(props: Props) {
   const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<number>();
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
         Graders
       </button>
-      {open && createPortal(<Panel {...props} close={() => setOpen(false)} />, document.body)}
+      {open &&
+        createPortal(
+          <Panel
+            {...props}
+            selected={selected}
+            setSelected={setSelected}
+            close={() => setOpen(false)}
+          />,
+          document.body,
+        )}
     </>
   );
 }
 
-function Panel({ host, sessions, onOpen, close }: Props & { close: () => void }) {
+function Panel({
+  host,
+  sessions,
+  onOpen,
+  close,
+  selected,
+  setSelected,
+}: Props & {
+  close: () => void;
+  selected?: number;
+  setSelected: (id?: number) => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const stopped = useRef(false);
   const [library, setLibrary] = useState<Library>();
-  const [selected, setSelected] = useState<number>();
   const [edit, setEdit] = useState<Grader>();
   const [query, setQuery] = useState('');
   const [excluded, setExcluded] = useState(new Map<string, string>());
-  const [band, setBand] = useState<number>();
+  const [band, setBand] = useState<number | 'low'>();
   const [expanded, setExpanded] = useState<string>();
-  const [low, setLow] = useState(false);
   const [page, setPage] = useState(0);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
@@ -62,7 +81,6 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
       .then((data) => {
         if (!active) return;
         setLibrary(data);
-        setSelected(data.graders[0]?.id);
         if (!data.graders.length) setEdit(blank);
       })
       .catch(() => {
@@ -78,9 +96,13 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
     };
   }, [host]);
 
-  const current = library?.graders.find((g) => g.id === selected);
-  const scores = new Map(library?.scores.filter((r) => r.id === selected).map((r) => [r.key, r]));
+  const current = library?.graders.find((g) => g.id === selected) ?? library?.graders[0];
+  const scores = new Map(
+    library?.scores.filter((r) => r.id === current?.id).map((r) => [r.key, r]),
+  );
   const distribution = [0, 0, 0, 0, 0];
+  const search = query.trim().toLowerCase();
+  let skipped = 0;
   const rows = sessions
     .flatMap((entry) => {
       const key = host.catalogKey(entry.path);
@@ -88,9 +110,10 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
       const result = scores.get(key);
 
       const title = entry.title || entry.agentName || entry.id;
-      if (!title.toLowerCase().includes(query.trim().toLowerCase())) return [];
+      if (search && !title.toLowerCase().includes(search)) return [];
       if (result) distribution[result.score - 1]++;
-      if ((low && (!result || result.score > 2)) || (band && result?.score !== band)) return [];
+      if (band === 'low' ? !result || result.score > 2 : band && result?.score !== band) return [];
+      if (excluded.has(entry.path)) skipped++;
       return [{ entry, title, result }];
     })
     .sort(
@@ -104,6 +127,15 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
   const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
   const start = Math.min(page, last) * pageSize;
 
+  function selectGrader(id?: number) {
+    setSelected(id);
+    setExcluded(new Map());
+    setBand(undefined);
+    setExpanded(undefined);
+    setDeleting(false);
+    setPage(0);
+    setError('');
+  }
   async function inspectMatches(entry: SessionEntry) {
     if (!current || current.kind === 'prompt') return;
     stopped.current = false;
@@ -135,14 +167,8 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
       const { id } = await host.grader<{ id: number }>(action, grader);
       const data = await host.grader<Library>('list');
       setLibrary(data);
-      setExcluded(new Map());
-      setSelected(action === 'save' ? id : data.graders[0]?.id);
+      selectGrader(action === 'save' ? id : data.graders[0]?.id);
       setEdit(data.graders.length ? undefined : blank);
-      setDeleting(false);
-      setPage(0);
-      setBand(undefined);
-      setExpanded(undefined);
-      setLow(false);
     } catch {
       setError('Could not save. Reopen Graders to check for changes or shorten the prompt.');
     } finally {
@@ -182,10 +208,7 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
         if (current.kind === 'prompt') break;
       }
     }
-    if (failures)
-      setError(
-        `${failures} failed. Refresh changed files or check the local adapter. Incomplete records cannot be graded.`,
-      );
+    if (failures) setError(`${failures} failed. Refresh changed files or check the local adapter.`);
     setProgress('');
   }
   return (
@@ -280,16 +303,9 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                 <select
                   aria-label="Grader"
                   disabled={busy}
-                  value={selected}
+                  value={current.id}
                   onChange={(e) => {
-                    setExcluded(new Map());
-                    setSelected(Number(e.target.value));
-                    setBand(undefined);
-                    setExpanded(undefined);
-                    setLow(false);
-                    setDeleting(false);
-                    setPage(0);
-                    setError('');
+                    selectGrader(Number(e.target.value));
                   }}
                 >
                   {library.graders.map((g) => (
@@ -351,7 +367,6 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                       aria-pressed={band === index + 1}
                       disabled={count === 0}
                       onClick={() => {
-                        setLow(false);
                         setPage(0);
                         setBand(band === index + 1 ? undefined : index + 1);
                       }}
@@ -377,18 +392,19 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                     setPage(0);
                   }}
                 />
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={low}
-                    onChange={(e) => {
-                      setLow(e.target.checked);
-                      setBand(undefined);
-                      setPage(0);
-                    }}
-                  />{' '}
-                  Scores 1–2
-                </label>
+                {graded > 0 && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={band === 'low'}
+                      onChange={(e) => {
+                        setBand(e.target.checked ? 'low' : undefined);
+                        setPage(0);
+                      }}
+                    />{' '}
+                    Scores 1–2
+                  </label>
+                )}
                 {busy ? (
                   <>
                     <span role="status">{progress}</span>
@@ -401,13 +417,15 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                     </button>
                   </>
                 ) : (
-                  <button
-                    className="primary"
-                    disabled={unavailable || !pending.length || deleting}
-                    onClick={() => void run(pending)}
-                  >
-                    Grade unscored ({pending.length})
-                  </button>
+                  pending.length > 0 && (
+                    <button
+                      className="primary"
+                      disabled={unavailable || deleting}
+                      onClick={() => void run(pending)}
+                    >
+                      Grade unscored ({pending.length})
+                    </button>
+                  )
                 )}
               </div>
               <div className="grader-list">
@@ -476,20 +494,26 @@ function Panel({ host, sessions, onOpen, close }: Props & { close: () => void })
                 ))}
                 {!rows.length && <p>No matching sessions</p>}
               </div>
-              <div className="grader-line">
-                <small>
-                  {rows.length ? start + 1 : 0}–{Math.min(start + pageSize, rows.length)} of{' '}
-                  {rows.length} · {graded} scored ·{' '}
-                  {excluded.size > 0 && `${excluded.size} skipped · `}{' '}
-                  {band ? `Score ${band}` : 'Lowest scores first'}
-                </small>
-                <button disabled={!start} onClick={() => setPage(Math.min(page, last) - 1)}>
-                  Previous
-                </button>
-                <button disabled={page >= last} onClick={() => setPage(page + 1)}>
-                  Next
-                </button>
-              </div>
+              {rows.length > 0 && (
+                <div className="grader-line">
+                  <small>
+                    {last > 0 && `${start + 1}–${Math.min(start + pageSize, rows.length)} of `}
+                    {rows.length} session{rows.length !== 1 && 's'}
+                    {graded > 0 && !band && ` · ${graded} scored · Lowest scores first`}
+                    {skipped > 0 && ` · ${skipped} skipped`}
+                  </small>
+                  {last > 0 && (
+                    <>
+                      <button disabled={!start} onClick={() => setPage(Math.min(page, last) - 1)}>
+                        Previous
+                      </button>
+                      <button disabled={page >= last} onClick={() => setPage(page + 1)}>
+                        Next
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )
         ))}

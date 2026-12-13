@@ -188,15 +188,8 @@ export class SessionStore {
   private traces = new TraceCache();
   private host?: LocalHost;
   async openHost(host: LocalHost, options: ScanOptions = {}): Promise<SessionIndex> {
-    this.cancel();
+    this.resetSource('local');
     this.host = host;
-    this.activeCache = undefined;
-    this.directory = undefined;
-    this.source = 'local';
-    this.traces = new TraceCache();
-    this.refs.clear();
-    this.entries.clear();
-    this.titles.clear();
     const listing = await host.list(options.signal);
     check(options.signal);
     for (const entry of listing.sessions) {
@@ -281,20 +274,27 @@ export class SessionStore {
     return this.scan(options);
   }
 
+  private resetSource(source: SessionIndex['source']) {
+    this.cancel();
+    this.graph = undefined;
+    this.directory = undefined;
+    this.host = undefined;
+    this.source = source;
+    this.folderId = source === 'files' ? `upload:${crypto.randomUUID()}` : '';
+    this.activeCache = source === 'files' ? { entries: {}, touched: Date.now() } : undefined;
+    this.traces = new TraceCache();
+    this.refs.clear();
+    this.entries.clear();
+    this.titles.clear();
+  }
+
   private async prepareDirectory(
     handle: FileSystemDirectoryHandle,
     signal?: AbortSignal,
   ): Promise<void> {
     check(signal);
-    this.cancel();
+    this.resetSource('directory');
     this.directory = handle;
-    this.host = undefined;
-    this.source = 'directory';
-    this.activeCache = undefined;
-    this.traces = new TraceCache();
-    this.refs.clear();
-    this.entries.clear();
-    this.titles.clear();
     const saved = await this.readSavedDirectory();
     let same = false;
     try {
@@ -349,16 +349,7 @@ export class SessionStore {
     options: ParseOptions = {},
   ): Promise<ParsedSession> {
     check(options.signal);
-    this.cancel();
-    this.directory = undefined;
-    this.host = undefined;
-    this.source = 'files';
-    this.folderId = `upload:${crypto.randomUUID()}`;
-    this.activeCache = { entries: {}, touched: Date.now() };
-    this.traces = new TraceCache();
-    this.refs.clear();
-    this.entries.clear();
-    this.titles.clear();
+    this.resetSource('files');
     return this.openSessionRef(
       { path: file.name, getFile: () => Promise.resolve(file) },
       id,
@@ -428,16 +419,7 @@ export class SessionStore {
     options: ScanOptions = {},
   ): Promise<SessionIndex> {
     check(options.signal);
-    this.cancel();
-    this.directory = undefined;
-    this.host = undefined;
-    this.source = 'files';
-    this.folderId = `upload:${crypto.randomUUID()}`;
-    this.activeCache = { entries: {}, touched: Date.now() };
-    this.traces = new TraceCache();
-    this.refs.clear();
-    this.entries.clear();
-    this.titles.clear();
+    this.resetSource('files');
     let indexFile: File | undefined;
     for (const file of Array.from(files as ArrayLike<File>)) {
       // Only explicit picks and drops lack a relative path. Generate unique

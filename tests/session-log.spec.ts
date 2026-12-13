@@ -104,6 +104,9 @@ test('full-page Thread preserves timeline zoom and separates calls and results',
     '24 parser tests passed',
   );
   await expect(result.locator('.session-log-contents .code-block')).toHaveCount(0);
+  await result.locator('.output-block').click();
+  await expect(result.locator('.output-block')).toBeVisible();
+  await expect(canvas).toBeHidden();
   await expect(call.getByRole('button', { name: 'Full contents', exact: true })).toHaveAttribute(
     'aria-expanded',
     'false',
@@ -121,7 +124,6 @@ test('full-page Thread preserves timeline zoom and separates calls and results',
     .first()
     .locator('.session-log-message');
   await seekLog(page, userPreview);
-  await userPreview.scrollIntoViewIfNeeded();
   const previewBox = (await userPreview.boundingBox())!;
   await page.mouse.move(previewBox.x + 2, previewBox.y + 7);
   await page.mouse.down();
@@ -399,6 +401,10 @@ test('Thread filters all agents by source, phase, and preview', async ({ page })
   await expect(feed.locator('.role-tool')).toHaveCount(0);
   await page.getByRole('button', { name: 'Context', exact: true }).click();
   await expect(feed).toContainText('Plan the synthetic review.');
+  const compaction = feed.locator('[data-track=context]').filter({ hasText: 'Compaction' });
+  await compaction.getByRole('button', { name: 'Full contents' }).click();
+  await expect(compaction.locator('.evidence')).toContainText('Item lifecycle');
+  await expect(compaction.locator('.evidence')).toContainText('2.00 s');
   await page.getByLabel('Thread agent').selectOption({ label: 'All agents' });
   await page.getByRole('button', { name: 'Failures', exact: true }).click();
   await expect(feed.locator('.session-log-failure').first()).toBeVisible();

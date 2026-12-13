@@ -61,4 +61,10 @@ it('keeps four message phases on one logical row and packs cells and actions int
   expect(filtered.rows.map((r) => r.label)).toEqual(['Main agent', 'Code mode']);
   expect(layout.index.size).toBe(trace.spans.length);
   expect(layout.tracks).toBe(3);
+  for (const [position, span] of layout.order.entries()) {
+    const item = layout.index.get(span.id)!;
+    expect(item.position).toBe(position);
+    expect(layout.row(item.y).items).toContain(span);
+  }
+  expect(layout.row(layout.height)).toBeUndefined();
 });

@@ -109,6 +109,13 @@ test('individual file loading reports missing turns and rejects mismatched sessi
     timeout: 30_000,
   });
   await expect(page.getByRole('button', { name: 'Copy session link' })).toBeVisible();
+  const files = page.getByLabel('Import session files');
+  await files.setInputFiles('public/demo/demo-parser.jsonl');
+  await expect(page.locator('.header-title')).toHaveText('Parse session records');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page).toHaveURL('/');
+  await files.setInputFiles(['public/demo/demo-parser.jsonl', 'public/demo/demo-review.jsonl']);
+  await expect(page.locator('.session-row')).toHaveCount(2);
   await page.goto('/session/00000000-0000-4000-8000-000000000099');
   await page
     .getByLabel('Choose individual rollout file')
@@ -165,6 +172,13 @@ test('saved folder access automatically opens an archived linked turn on reload'
     timeout: 30_000,
   });
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  const files = page.getByLabel('Import session files');
+  await files.setInputFiles('public/demo/demo-parser.jsonl');
+  await expect(page.locator('.header-title')).toHaveText('Parse session records');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page).toHaveURL('/');
+  await files.setInputFiles(['public/demo/demo-parser.jsonl', 'public/demo/demo-review.jsonl']);
+  await expect(page.locator('.session-row')).toHaveCount(2);
   await page.goto('/session/00000000-0000-4000-8000-000000000099');
   await expect(page.getByRole('alert')).toContainText(
     'was not found in sessions or archived_sessions',

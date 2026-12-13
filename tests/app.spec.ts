@@ -63,7 +63,6 @@ test.afterAll(async () => {
 test('imports active and archived files, uses index titles, focuses turns, and exports metadata', async ({
   page,
 }) => {
-  test.setTimeout(90000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const outbound: string[] = [];
@@ -98,29 +97,17 @@ test('imports active and archived files, uses index titles, focuses turns, and e
   await page.getByRole('button', { name: 'Export session index' }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe('codex-session-index.json');
-  expect(await page.locator('body').innerText()).not.toMatch(/inferred/i);
+  await page.getByRole('button', { name: 'Refresh sessions' }).click();
+  await expect(page.locator('.session-row')).toHaveCount(1);
+  await page.getByLabel('Archive filter').selectOption('all');
+  await page.getByRole('button', { name: /^Fixture root / }).click();
+  await expect(page.locator('.scope-toolbar')).toContainText('4 agents');
+  expect(
+    await page.evaluate(() => localStorage.getItem('codex-session-viewer:metadata')),
+  ).toBeNull();
+  expect(await page.locator('body').innerText()).not.toMatch(/inferred|Diagnostics/i);
   expect(errors).toEqual([]);
   expect(outbound).toEqual([]);
-});
-
-test('refreshes the current upload selection and always loads the complete graph', async ({
-  page,
-}) => {
-  test.setTimeout(90000);
-  await page.goto('/');
-  await page.locator('input[webkitdirectory]').setInputFiles(directory);
-  await expect(page.locator('.session-row')).toHaveCount(2, { timeout: 30000 });
-  await page.getByRole('button', { name: /^Fixture root / }).click();
-  await expect(page.locator('.scope-toolbar')).toContainText('4 agents', { timeout: 30000 });
-  await expect(page.getByRole('combobox', { name: 'Agent loading mode' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Load descendant agents' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'All sessions', exact: true }).click();
-  await page.getByRole('button', { name: 'Refresh sessions', exact: true }).click();
-  await expect(page.locator('.session-row')).toHaveCount(2);
-  await page.getByRole('button', { name: /^Fixture root / }).click();
-  const metadata = await page.evaluate(() => localStorage.getItem('codex-session-viewer:metadata'));
-  expect(metadata).toBeNull();
-  expect(await page.locator('body').innerText()).not.toContain('Diagnostics');
 });
 
 test('sidebar and details dock collapse independently, resize, and preserve session navigation', async ({
@@ -138,6 +125,9 @@ test('sidebar and details dock collapse independently, resize, and preserve sess
   await expect(page.locator('.sidebar')).toHaveCount(0);
   await page.getByRole('button', { name: 'Expand sidebar', exact: true }).click();
   await page.getByRole('button', { name: 'Turn', exact: true }).click();
+  await page.getByLabel('Keyboard shortcuts').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.shortcut-popover')).toHaveCount(0);
   await expect(page.locator('.prompt-block')).toContainText('Build a session trace viewer');
   await page.getByRole('button', { name: 'Collapse details panel', exact: true }).click();
   expect((await page.locator('.details-panel').boundingBox())!.height).toBeLessThan(40);
@@ -159,6 +149,10 @@ test('sidebar and details dock collapse independently, resize, and preserve sess
   await expect(page.locator('.scope-toolbar')).toContainText('4 agents', { timeout: 30000 });
   await expect(page.locator('.agent-icon')).toHaveCount(3);
   await expect(page.locator('.turn-icon')).toHaveCount(2);
+  await page.getByLabel('Collapse sidebar').click();
+  await page.getByRole('button', { name: 'Open folder' }).click();
+  await page.locator('input[webkitdirectory]').setInputFiles(directory);
+  await expect(page.locator('.session-row')).toHaveCount(2);
 });
 
 test('turn selection replaces the trace excerpt with the complete prompt in the dock', async ({

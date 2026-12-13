@@ -25,6 +25,7 @@ interface Props {
   initialSelection?: string[];
   thread: boolean;
   showThread: (value: boolean) => void;
+  toggleHelp: () => void;
   sessions: ParsedSession[];
   focus: ParsedSession;
   root: string;
@@ -171,6 +172,7 @@ export function Workspace({
   initialSelection,
   thread,
   showThread,
+  toggleHelp,
   sessions,
   focus,
   root,
@@ -396,7 +398,7 @@ export function Workspace({
               aria-label="Split view"
               onClick={() => {
                 showThread(false);
-                dock.activate('Thread', true);
+                dock.split();
                 hover(undefined);
               }}
             >
@@ -463,7 +465,7 @@ export function Workspace({
         <div className="thread-view">
           <SessionLog
             scopeKey={id + ':' + turn?.id}
-            fullPage
+            view="page"
             bookmark={bookmark.current}
             sessions={visible}
             load={load}
@@ -497,6 +499,7 @@ export function Workspace({
               else dock.clear();
             }
           }}
+          onToggleHelp={toggleHelp}
           onToggleCritical={() => (critical ? overlay(false) : activate('Critical path'))}
           highlightedId={highlight}
           focusRequest={request}
@@ -516,7 +519,7 @@ export function Workspace({
             {tab === 'Thread' && (
               <SessionLog
                 scopeKey={id + ':' + turn?.id}
-                fullPage
+                view="dock"
                 bookmark={bookmark.current}
                 sessions={visible}
                 selectedId={item?.id}

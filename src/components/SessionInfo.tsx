@@ -1,3 +1,4 @@
+import { copyText } from '../lib/clipboard';
 import { useEffect, useRef, useState } from 'react';
 import { Copy, X } from 'lucide-react';
 import type { ParsedSession, SessionEntry } from '../types';
@@ -72,12 +73,13 @@ export function SessionInfo({
         />
         <button
           aria-label="Copy session ID"
-          onClick={() => {
-            void navigator.clipboard.writeText(metadata.id).then(
-              () => setCopyStatus('Session ID copied'),
-              () => setCopyStatus('Select the session ID and copy it manually'),
-            );
-          }}
+          onClick={() =>
+            void copyText(() => metadata.id).then((ok) =>
+              setCopyStatus(
+                ok ? 'Session ID copied' : 'Select the session ID and copy it manually',
+              ),
+            )
+          }
         >
           <Copy size={14} />
         </button>

@@ -35,6 +35,8 @@
   width: 100%;
 }
 .session-log-virtual-row {
+  /* A newly wrapped row can outgrow a cached height until the next frame. */
+  background: #fff;
   position: absolute;
   top: 0;
   left: 0;
@@ -224,6 +226,7 @@
 }
 
 .thread-view {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -283,7 +286,7 @@
   font-weight: 600;
   background: #e8f1fb;
 }
-.thread-view .session-log {
+.thread-tools + .session-log {
   flex: 1;
 }
 .thread-view .session-log-navigation {
@@ -300,14 +303,14 @@
   margin-block: 8px;
   padding-block: 14px;
 }
-.thread-view .role-user strong {
+.thread-tools + .session-log .role-user strong {
   color: #245a92;
 }
-.thread-view .session-log-focus {
+.thread-tools + .session-log .session-log-focus {
   font: 600 12px system-ui;
   flex-basis: auto;
 }
-.thread-view .role-tool .session-log-focus {
+.thread-tools + .session-log .role-tool .session-log-focus {
   flex-basis: 185px;
   font:
     12px ui-monospace,
@@ -361,12 +364,12 @@
 .thread-view [data-track='agent_messages'] {
   border-left: 2px solid #e2a350;
 }
-.thread-view .session-log-expand {
+.thread-tools + .session-log .session-log-expand {
   width: 20px;
   height: 20px;
 }
 @container (max-width:700px) {
-  .thread-view .role-tool .session-log-focus {
+  .thread-view .session-log .role-tool .session-log-focus {
     flex: 1;
     min-width: 40px;
   }
@@ -392,7 +395,6 @@
   padding: 6px 8px;
 }
 .details-content > .thread-tools + .session-log {
-  flex: 1;
   color: #283c51;
 
   .session-log-navigation,
@@ -412,26 +414,9 @@
   .role-tool {
     padding-block: 4px;
   }
-  .session-log-focus {
-    font: 600 12px system-ui;
-    flex-basis: auto;
-  }
-  .role-tool .session-log-focus {
-    flex-basis: 184px;
-    font:
-      12px ui-monospace,
-      monospace;
-  }
   .session-log-message {
     font: 13px/1.5 system-ui;
     -webkit-line-clamp: 7;
-  }
-  .session-log-expand {
-    width: 20px;
-    height: 20px;
-  }
-  .role-user strong {
-    color: #245a92;
   }
   [data-track='context'] strong,
   [data-track='inference'] strong {
@@ -449,7 +434,9 @@
   }
 }
 @container (max-width: 700px) {
-  .details-content > .thread-tools {
+  .thread-tools {
+    gap: 6px;
+    padding: 6px 8px;
     .thread-source,
     .thread-search {
       min-width: 0;

@@ -146,5 +146,12 @@ describe('virtualized trace interval layout', () => {
     expect(firstVisibleSpan(lane, 25)).toBe(2);
     expect(firstVisibleSpan(lane, 26)).toBe(3);
     expect(firstVisibleSpan([], 0)).toBe(0);
+    const path = lane.map(({ id, startTime, endTime }) => ({
+      spanId: id,
+      start: startTime,
+      end: endTime,
+    }));
+    expect(firstVisibleSpan(path, 20)).toBe(1);
+    expect(firstVisibleSpan(path, 21)).toBe(2);
   });
 });

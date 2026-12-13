@@ -223,8 +223,12 @@ fn operations(session: &ParsedSession) -> impl Iterator<Item = &session_parser::
         })
 }
 
-fn has_outcome(s: &session_parser::Span) -> bool {
+fn has_failed(s: &session_parser::Span) -> bool {
     matches!(s.status.as_str(), "error" | "failed")
+}
+
+fn has_outcome(s: &session_parser::Span) -> bool {
+    has_failed(s)
         || (s.status == "complete" && s.process_state.as_deref() != Some("running at return"))
 }
 
@@ -242,7 +246,7 @@ fn local_matches<'a>(
         .inspect(|_| total += 1)
         .filter(|s| {
             if kind == "failures" {
-                return matches!(s.status.as_str(), "error" | "failed");
+                return has_failed(s);
             }
             [Some(s.name.as_str()), s.code.as_deref(), s.args.as_deref()]
                 .into_iter()
@@ -287,8 +291,14 @@ fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<Decisio
     }
     // Keep free-form messages, tool outputs, paths and arguments out of the adapter.
     // Send only bounded operation names/statuses in trace order, or reject oversized requests.
+    let mut tracks = std::collections::BTreeMap::new();
+    let mut errors = 0;
     let actions = operations(session)
-        .map(|s| json!({"name":s.name,"track":s.track,"status":s.status,"line":s.source_line}))
+        .map(|s| {
+            *tracks.entry(&s.track).or_insert(0usize) += 1;
+            errors += usize::from(has_failed(s));
+            json!({"name":s.name,"track":s.track,"status":s.status,"line":s.source_line})
+        })
         .collect::<Vec<_>>();
     let request = serde_json::to_vec(
         &json!({"schema":1,"prompt":prompt,"actions":actions,"turns":session.turns.len()}),
@@ -297,15 +307,9 @@ fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<Decisio
         return Err(invalid().into());
     }
     let mut result = ask(&bridge().ok_or_else(invalid)?, &request)?;
-    let mut tracks = std::collections::BTreeMap::new();
-    let mut errors = 0;
-    for span in operations(session) {
-        *tracks.entry(&span.track).or_insert(0usize) += 1;
-        errors += usize::from(span.status == "error");
-    }
     let counts = tracks
         .into_iter()
-        .map(|(track, count)| format!("{count} {track}"))
+        .map(|(track, count)| format!("{track} {count}"))
         .collect::<Vec<_>>()
         .join(", ");
     if result.explanation.is_empty() {
@@ -313,7 +317,7 @@ fn evaluate(session: &ParsedSession, kind: &str, prompt: &str) -> Result<Decisio
     }
     result
         .explanation
-        .push_str(&format!("\nRecorded calls · {counts} · {errors} errors"));
+        .push_str(&format!("\nCalls by track · {counts} · Errors {errors}"));
     Ok(result)
 }
 

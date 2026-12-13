@@ -24,7 +24,7 @@ type Row = {
 };
 export function scene(sessions: ParsedSession[], folded: Set<string>) {
   const rows: Row[] = [];
-  const index = new Map<string, { span: Span; y: number }>();
+  const index = new Map<string, { span: Span; y: number; position: number }>();
   const order: Span[] = [];
   let height = 0,
     tracks = 0;
@@ -78,7 +78,7 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
           height: laneHeight,
         });
         for (const span of lane) {
-          index.set(span.id, { span, y: height + laneHeight / 2 });
+          index.set(span.id, { span, y: height + laneHeight / 2, position: order.length });
           order.push(span);
         }
         height += laneHeight;
@@ -98,7 +98,7 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
   function visible(y: number, end: number) {
     return rows.slice(rowAt(y), rowAt(end) + 1);
   }
-  return { rows, visible, index, order, height, tracks };
+  return { rows, visible, row: (y: number) => rows[rowAt(y)], index, order, height, tracks };
 }
 export function visit(row: Row, view: TimeRange, draw: (span: Span) => void) {
   for (let i = firstVisibleSpan(row.items, view.start); i < row.items.length; i++) {

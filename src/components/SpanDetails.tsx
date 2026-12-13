@@ -103,7 +103,8 @@ export function SpanDetails({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
-  const turn = session?.turns.find((t) => t.id === span.turnId);
+  const turn =
+    span.track === 'turns' ? session?.turns.find((t) => t.id === span.turnId) : undefined;
   const sourceLine = span.sourceLine ?? (span.track === 'turns' ? turn?.sourceLine : undefined);
   const selector = useMemo<DetailSelector>(
     () => ({ sourceLine, outputLine: span.outputLine, callId: span.callId }),
@@ -138,7 +139,7 @@ export function SpanDetails({
     args: span.args,
     output: span.output,
     language: span.language,
-    prompt: span.track === 'turns' ? turn?.prompt : undefined,
+    prompt: turn?.prompt,
     hasMore: false,
     warnings: [],
   };
@@ -212,13 +213,13 @@ export function SpanDetails({
                 : 'Duration'}
             </dt>
             <dd>{formatDuration(fullDuration)}</dd>
-            {span.track === 'turns' && turn?.durationMs != null && (
+            {turn?.durationMs != null && (
               <>
                 <dt>Reported</dt>
                 <dd>{formatDuration(turn.durationMs)}</dd>
               </>
             )}
-            {span.track === 'turns' && turn?.firstTokenMs != null && (
+            {turn?.firstTokenMs != null && (
               <>
                 <dt>First token</dt>
                 <dd>{formatDuration(turn.firstTokenMs)} from turn start</dd>
@@ -294,7 +295,7 @@ export function SpanDetails({
           </section>
         );
       })}
-      {data?.hasMore && (
+      {data?.hasMore && !error && (
         <button
           className="load-more-content"
           disabled={loading}

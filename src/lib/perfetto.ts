@@ -154,12 +154,13 @@ export function partitionLanes(spans: Span[]): Span[][] {
 }
 
 /** On a non-overlapping lane, binary search skips all slices before the view. */
-export function firstVisibleSpan(spans: Span[], start: number): number {
+export function firstVisibleSpan(spans: Span[] | CriticalSegmentRange[], start: number): number {
   let lo = 0;
   let hi = spans.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (spans[mid].endTime < start) lo = mid + 1;
+    const span = spans[mid];
+    if (('endTime' in span ? span.endTime : span.end) < start) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -177,7 +178,6 @@ export function normalizeCriticalSegments(
         Number.isFinite(segment.end) &&
         segment.end > segment.start,
     )
-    .slice()
     .sort((a, b) => a.start - b.start || a.end - b.end);
   const result: CriticalSegmentRange[] = [];
   let cursor = bounds.start;
@@ -196,17 +196,22 @@ export function attachKeyboardNavigation(
   element: HTMLElement,
   callbacks: {
     pan: (px: number) => void;
-    zoom: (x: number, ratio: number) => void;
+    zoom: (x: number | undefined, ratio: number) => void;
     isEnabled?: () => boolean;
   },
 ): () => void {
   type Motion = { direction: number; position: number; target: number; start: number; end: number };
   const pan: Motion = { direction: 0, position: 0, target: 0, start: 0, end: 0 };
   const zoom: Motion = { direction: 0, position: 0, target: 0, start: 0, end: 0 };
-  let mouseX = element.clientWidth / 2;
+  let mouseX: number | undefined;
   let frame = 0;
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    frame = pan.direction = zoom.direction = pan.end = zoom.end = 0;
+  };
   const animate = (now: number) => {
     frame = 0;
+    if (callbacks.isEnabled?.() === false) return stop();
     for (const [motion, isPan] of [
       [pan, true],
       [zoom, false],
@@ -229,12 +234,20 @@ export function attachKeyboardNavigation(
   };
   const keyDirection = (code: string) => (code === 'KeyA' || code === 'KeyS' ? -1 : 1);
   const keydown = (event: KeyboardEvent) => {
-    if (callbacks.isEnabled?.() === false || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
+      return;
+    if (!['KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(event.code) || callbacks.isEnabled?.() === false)
+      return;
     if (
       (event.target as HTMLElement | null)?.closest('input,textarea,select,[contenteditable=true]')
     )
       return;
-    if (!['KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(event.code)) return;
     event.preventDefault();
     const isPan = event.code === 'KeyA' || event.code === 'KeyD';
     const motion = isPan ? pan : zoom;
@@ -259,18 +272,19 @@ export function attachKeyboardNavigation(
   const mousemove = (event: MouseEvent) => {
     mouseX = event.clientX - element.getBoundingClientRect().left;
   };
-  const blur = () => {
-    pan.direction = zoom.direction = 0;
-  };
+  document.addEventListener('focusin', stop);
+  document.addEventListener('pointerdown', stop);
   document.addEventListener('keydown', keydown);
   document.addEventListener('keyup', keyup);
   element.addEventListener('mousemove', mousemove);
-  window.addEventListener('blur', blur);
+  window.addEventListener('blur', stop);
   return () => {
-    cancelAnimationFrame(frame);
+    stop();
+    document.removeEventListener('focusin', stop);
+    document.removeEventListener('pointerdown', stop);
     document.removeEventListener('keydown', keydown);
     document.removeEventListener('keyup', keyup);
     element.removeEventListener('mousemove', mousemove);
-    window.removeEventListener('blur', blur);
+    window.removeEventListener('blur', stop);
   };
 }

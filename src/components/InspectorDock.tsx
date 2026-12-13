@@ -32,7 +32,7 @@ function initialLayout() {
       unknown
     > | null;
     return {
-      side: saved?.side === true,
+      side: typeof saved?.side === 'boolean' ? saved.side : undefined,
       thread: saved?.thread === true,
       width:
         typeof saved?.width === 'number' && Number.isFinite(saved.width)
@@ -40,7 +40,7 @@ function initialLayout() {
           : 420,
     };
   } catch {
-    return { side: false, thread: false, width: 420 };
+    return { side: undefined, thread: false, width: 420 };
   }
 }
 
@@ -51,7 +51,6 @@ export function useInspectorDock(hasSelection: boolean) {
   const [closed, collapse] = useState(!hasSelection && !layout.side && !layout.thread);
   const [available, setAvailable] = useState(0);
   const [height, resizeHeight] = useState(() => constrainHeight(280));
-  const [width, resizeWidth] = useState(layout.width);
 
   useLayoutEffect(() => {
     const el = container.current!.parentElement!;
@@ -63,10 +62,12 @@ export function useInspectorDock(hasSelection: boolean) {
   }, []);
 
   const canDock = available >= minWidth;
-  const side = layout.side && canDock;
+  const side = !!layout.side && canDock;
   const collapsed = !side && closed;
-  const size = side ? Math.min(available, width) : height;
-  function save(right: boolean, thread: boolean, value = width) {
+  // A two-row editor must still expose some content below its controls.
+  const minimum = tab === 'Thread' || tab === 'Critical path' ? 210 : 100;
+  const size = side ? Math.min(available, layout.width) : Math.max(minimum, height);
+  function save(right: boolean | undefined, thread: boolean, value = layout.width) {
     const next = { side: right, thread, width: value };
     setLayout(next);
     try {
@@ -92,6 +93,7 @@ export function useInspectorDock(hasSelection: boolean) {
     canDock,
     tab,
     activate,
+    split: () => activate('Thread', layout.side ?? true),
     toggle,
     collapsed,
     size,
@@ -102,8 +104,8 @@ export function useInspectorDock(hasSelection: boolean) {
       collapse(false);
       if (side) {
         const next = Math.max(minWidth, Math.min(760, available, value));
-        resizeWidth(next);
         if (commit) save(true, tab === 'Thread', next);
+        else setLayout({ ...layout, width: next });
       } else resizeHeight(constrainHeight(value));
     },
   };
@@ -140,8 +142,9 @@ export function InspectorDock({
         tabIndex={0}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = (side ? e.clientX : e.clientY) + size;
-          if (collapsed) dock.toggle();
+          drag.current =
+            (side ? e.clientX : e.clientY) +
+            e.currentTarget.parentElement!.getBoundingClientRect()[side ? 'width' : 'height'];
         }}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId))

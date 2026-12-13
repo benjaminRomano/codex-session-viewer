@@ -32,7 +32,7 @@ interface SessionLogProps {
   onHover: (id: string | null) => void;
   onFocus: (span: Span) => void;
   scopeKey?: string;
-  fullPage?: boolean;
+  view?: 'dock' | 'page';
   selectedId?: string;
 }
 interface LogItem {
@@ -41,6 +41,11 @@ interface LogItem {
   session: ParsedSession;
 }
 const PREVIEW_LENGTH = 600;
+const clock = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
 const ROLE_ICONS = {
   user: UserRound,
   assistant: Bot,
@@ -48,6 +53,17 @@ const ROLE_ICONS = {
   agent: MessageSquare,
   system: MessageSquare,
 } as const;
+
+function isFailure(span: Span) {
+  return ['error', 'failed', 'aborted'].includes(span.status);
+}
+
+function previewText({ entry, span, session }: LogItem) {
+  if (entry.phase === 'call') return span.code || span.args;
+  if (entry.role === 'user' && span.track === 'turns')
+    return session.turns.find((turn) => turn.id === entry.turnId)?.prompt;
+  return span.output;
+}
 
 function contentSpan(item: LogItem): Span {
   const { entry, span } = item;
@@ -89,42 +105,29 @@ function LogCard({
   onFocus: SessionLogProps['onFocus'];
 }) {
   const { entry, session, span } = item;
-  const displayed = contentSpan(item);
-  const prompt =
-    entry.role === 'user' && span.track === 'turns'
-      ? session.turns.find((turn) => turn.id === entry.turnId)?.prompt
-      : undefined;
-  const code = displayed.code || displayed.args;
-  const output = displayed.output;
-  const message = prompt || (!code ? output : undefined);
+  const message = expanded ? undefined : previewText(item);
+  const timestamp = Math.abs(entry.timestamp) <= 8.64e15 ? new Date(entry.timestamp) : undefined;
   const name =
     session.metadata.agentName ||
     session.metadata.agentPath?.split('/').filter(Boolean).at(-1) ||
     'Main agent';
-  const failure = /error|failed|aborted/i.test(span.status);
+  const failure = isFailure(span);
   const isTool = entry.role === 'tool';
   const label =
-    entry.role === 'system'
+    isTool || entry.role === 'system'
       ? span.name
-      : isTool
-        ? span.name
-        : span.track === 'inference'
-          ? 'Reasoning'
-          : span.track === 'commentary'
-            ? 'Commentary'
-            : span.track === 'final'
-              ? 'Final answer'
-              : entry.role === 'user'
-                ? 'You'
-                : name === 'Main agent' || name === 'root'
-                  ? 'Codex'
-                  : name;
+      : entry.role === 'user'
+        ? 'You'
+        : span.track === 'inference' || span.track === 'commentary' || span.track === 'final'
+          ? entry.title
+          : name === 'Main agent' || name === 'root'
+            ? 'Codex'
+            : name;
   const Icon = ROLE_ICONS[entry.role];
   const preview = message
     ?.slice(0, PREVIEW_LENGTH)
     .trim()
-    .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n');
-  const toolPreview = (code || output || '').slice(0, PREVIEW_LENGTH).replace(/\s+/g, ' ').trim();
+    .replace(isTool ? /\s+/g : /\n[ \t]*\n(?:[ \t]*\n)+/g, isTool ? ' ' : '\n\n');
   return (
     <article
       className={`session-log-entry role-${entry.role}${expanded ? ' expanded' : ''}`}
@@ -135,13 +138,8 @@ function LogCard({
       data-log-role={entry.role}
       data-log-phase={entry.phase}
       onClick={(event) => {
-        if (
-          (event.target as Element).closest(
-            'button,a,input,textarea,select,summary,[role="button"],[contenteditable="true"]',
-          )
-        )
-          return;
-        if (window.getSelection()?.toString()) return;
+        if ((event.target as Element).closest('button,.session-log-contents')) return;
+        if (window.getSelection()?.isCollapsed === false) return;
         onFocus(span);
       }}
       onMouseEnter={() => onHover(span.id)}
@@ -181,12 +179,8 @@ function LogCard({
           </span>
         )}
         {isTool && entry.phase && <span className="session-log-phase">{entry.phase}</span>}
-        <time dateTime={new Date(entry.timestamp).toISOString()}>
-          {new Date(entry.timestamp).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          })}
+        <time dateTime={timestamp?.toISOString()}>
+          {timestamp ? clock.format(timestamp) : 'Unknown'}
         </time>
         {(isTool ||
           ((span.track === 'context' || span.track === 'inference') &&
@@ -195,17 +189,14 @@ function LogCard({
             {formatDuration(span.endTime - span.startTime)}
           </span>
         )}
-        {isTool && !expanded && toolPreview && (
-          <span className="session-log-tool-preview">{toolPreview}</span>
-        )}
+        {isTool && preview && <span className="session-log-tool-preview">{preview}</span>}
       </div>
       {expanded ? (
         <div className="session-log-contents">
           <SpanDetails
-            key={entry.id}
-            compact
+            compact={span.track !== 'context'}
             phase={entry.phase}
-            span={displayed}
+            span={contentSpan(item)}
             session={session}
             load={load}
           />
@@ -220,8 +211,8 @@ function LogCard({
   );
 }
 
-/** Present the engine's canonical entries; no record or operation classification. */
 function LogFeed({
+  view,
   bookmark,
   selectedId,
   reveal,
@@ -245,6 +236,10 @@ function LogFeed({
   const hoverCallback = useRef(onHover);
   hoverCallback.current = onHover;
   const getItemKey = useCallback((index: number) => items[index].entry.id, [items]);
+  const destination = useMemo(
+    () => (selectedId ? items.findIndex((item) => item.span.id === selectedId) : -1),
+    [items, selectedId],
+  );
   const retainedIndexes = useMemo(
     () =>
       [expansion.current, expansion.previous]
@@ -254,22 +249,31 @@ function LogFeed({
   );
   const rangeExtractor = useCallback(
     (range: Range) => {
+      const rows = defaultRangeExtractor(range);
+      // Mount the destination before changing scrollTop. Otherwise a distant
+      // jump exposes an empty frame while React mounts the new range.
+      if (destination >= 0 && selectedId !== followed.current) {
+        rows.push(
+          ...defaultRangeExtractor({ ...range, startIndex: destination, endIndex: destination }),
+        );
+      }
       // Retain the expanded payload when it leaves the viewport. Its predecessor
       // stays mounted collapsed so ResizeObserver can remove its former height.
-      return [...new Set([...defaultRangeExtractor(range), ...retainedIndexes])].sort(
-        (a, b) => a - b,
-      );
+      return [...new Set([...rows, ...retainedIndexes])].sort((a, b) => a - b);
     },
-    [retainedIndexes],
+    [retainedIndexes, destination, selectedId, followed],
   );
   const saved = bookmark?.position?.key === feedKey ? bookmark?.position : undefined;
+  // The dock wraps command previews onto a second line. Reserve that space
+  // on the first frame of a jump, before ResizeObserver measures the rows.
+  const toolHeight = view === 'dock' ? 46 : view === 'page' ? 31 : 24;
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     initialOffset: saved?.offset ?? 0,
     initialMeasurementsCache: saved?.measurements ?? [],
     count: items.length,
     getScrollElement: () => scroll.current,
     getItemKey,
-    estimateSize: (index) => (items[index].entry.role === 'tool' ? 24 : 88),
+    estimateSize: (index) => (items[index].entry.role === 'tool' ? toolHeight : 88),
     overscan: 12,
     rangeExtractor,
     paddingEnd: 8,
@@ -317,11 +321,10 @@ function LogFeed({
         const visible = Math.min(row.bottom, viewport.bottom) - Math.max(row.top, viewport.top);
         if (visible >= Math.min(20, row.height)) return;
       }
-      const index = items.findIndex((item) => item.span.id === selectedId);
-      if (index !== -1) virtualizer.scrollToIndex(index, { align: 'center' });
+      if (destination >= 0) virtualizer.scrollToIndex(destination, { align: 'center' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [selectedId, followed, items, virtualizer]);
+  }, [selectedId, followed, destination, virtualizer]);
 
   // Save measured heights only on navigation.
   useLayoutEffect(() => {
@@ -399,7 +402,7 @@ export function SessionLog({
   onHover,
   onFocus,
   scopeKey,
-  fullPage,
+  view,
   bookmark,
   selectedId,
 }: SessionLogProps) {
@@ -436,21 +439,15 @@ export function SessionLog({
       if (category === 'Messages' && !['user', 'assistant', 'agent'].includes(entry.role))
         return false;
       if (category === 'Tools' && entry.role !== 'tool') return false;
-      if (category === 'Failures' && !['error', 'failed', 'aborted'].includes(span.status))
-        return false;
+      if (category === 'Failures' && !isFailure(span)) return false;
       if (category === 'Context' && span.track !== 'context' && span.track !== 'inference')
         return false;
       if (!needle) return true;
-      const content = contentSpan(item);
-      return [
-        entry.title,
-        content.output,
-        content.args,
-        content.code,
-        entry.role === 'user' && span.track === 'turns'
-          ? item.session.turns.find((t) => t.id === entry.turnId)?.prompt
-          : undefined,
-      ].some((value) => value?.toLowerCase().includes(needle));
+      return (
+        entry.title.toLowerCase().includes(needle) ||
+        previewText(item)?.toLowerCase().includes(needle) ||
+        (entry.phase === 'call' && span.code && span.args?.toLowerCase().includes(needle))
+      );
     });
   }, [items, query, agent, category]);
   const hiddenSelection = useMemo(
@@ -469,7 +466,7 @@ export function SessionLog({
   }
   return (
     <>
-      {fullPage && (
+      {view && (
         <div className="thread-tools">
           {sessions.length > 1 && (
             <label className="thread-source">
@@ -510,6 +507,7 @@ export function SessionLog({
       <LogFeed
         key={feedKey}
         feedKey={feedKey}
+        view={view}
         bookmark={bookmark}
         selectedId={selectedId}
         followed={followed}

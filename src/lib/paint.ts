@@ -1,4 +1,9 @@
-import { formatDuration, sliceColor, type CriticalSegmentRange } from './perfetto';
+import {
+  firstVisibleSpan,
+  formatDuration,
+  sliceColor,
+  type CriticalSegmentRange,
+} from './perfetto';
 import {
   failureCenter,
   failureRadius,
@@ -215,8 +220,8 @@ export function paint(
   let lastY = 0;
   let last: number | undefined;
   let lastWidth = 0;
-  for (const seg of path) {
-    if (seg.end < view.start) continue;
+  for (let i = firstVisibleSpan(path, view.start); i < path.length; i++) {
+    const seg = path[i];
     if (seg.start > view.end) break;
     const point = layout.index.get(seg.spanId);
     if (!point) continue;

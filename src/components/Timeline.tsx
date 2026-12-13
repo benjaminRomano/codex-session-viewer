@@ -6,6 +6,7 @@ import {
   useEffect,
   useRef,
   type PointerEvent,
+  type MouseEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { Flow, ParsedSession, TimeRange, Span } from '../types';
@@ -44,6 +45,7 @@ interface Props {
   onMeasureChange: (value: TimeRange | null) => void;
   onInspectSession: (id: string) => void;
   onToggleCritical: () => void;
+  onToggleHelp: () => void;
   highlightedId?: string;
   matches?: ReadonlySet<string>;
   focusRequest?: { spanId: string; interval?: TimeRange };
@@ -54,8 +56,10 @@ type Drag = Point & {
   mode: 'pan' | 'measure' | 'area';
   view: TimeRange;
   add: boolean;
+  moved: boolean;
+  pointerId: number;
 };
-function point(e: PointerEvent<HTMLCanvasElement>) {
+function point(e: MouseEvent<HTMLCanvasElement>) {
   const r = e.currentTarget.getBoundingClientRect();
   return { x: e.clientX - r.left, y: e.clientY - r.top };
 }
@@ -76,8 +80,7 @@ export function Timeline(p: Props) {
   const [folded, fold] = useState(() => new Set<string>());
   const [showAll, all] = useState(false),
     [showSelected, connected] = useState(true);
-  const [measuring, arm] = useState(false),
-    [help, hints] = useState(false);
+  const [measuring, arm] = useState(false);
   const [tip, hover] = useState<Point & { span: Span }>();
   const [box, preview] = useState<{ x: number; y: number; width: number; height: number }>();
   const drag = useRef<Drag | null>(null);
@@ -99,7 +102,8 @@ export function Timeline(p: Props) {
           : [],
     [showAll, showSelected, flows, ids],
   );
-  const current = layout.index.get(selectedIds.at(-1) ?? '')?.span;
+  const cursor = layout.index.get(selectedIds.at(-1) ?? '');
+  const current = cursor?.span;
   const duration = view.end - view.start;
   const hoveredId = p.matches ? tip?.span.id : undefined;
   const time = (x: number, r = view) =>
@@ -161,8 +165,8 @@ export function Timeline(p: Props) {
       });
       hover(undefined);
     }
-    function zoom(x: number, ratio: number) {
-      setView((v) => zoomRange(v, ratio, (x - left) / plot, bounds));
+    function zoom(x: number | undefined, ratio: number) {
+      setView((v) => zoomRange(v, ratio, x === undefined ? 0.5 : (x - left) / plot, bounds));
       hover(undefined);
     }
     function wheel(e: WheelEvent) {
@@ -214,6 +218,12 @@ export function Timeline(p: Props) {
     }
     lastFocus.current = p.focusRequest;
   }, [center, folded, p.focusRequest, sessions, height, width, p.hidden, ids]);
+  function focus(start: number, end: number) {
+    if (end < start) return setView(bounds);
+    // Center even a zero-duration event in a readable window.
+    const pad = Math.max(0, 1 - (end - start)) / 2;
+    setView(focusRange({ start: start - pad, end: end + pad }, bounds));
+  }
   function choose(id: string, add: boolean) {
     p.onSelectionChange(
       add ? (ids.has(id) ? selectedIds.filter((x) => x !== id) : [...selectedIds, id]) : [id],
@@ -222,6 +232,8 @@ export function Timeline(p: Props) {
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
+        e.defaultPrevented ||
+        e.isComposing ||
         !enabled() ||
         e.ctrlKey ||
         e.altKey ||
@@ -230,15 +242,17 @@ export function Timeline(p: Props) {
       )
         return;
       const k = e.key.toLowerCase();
+      if (e.repeat && ['>', '<', '?', 'c', 'm', 'enter'].includes(k)) return;
       if (k === '>') all(!showAll);
       else if (k === '<') connected(!showSelected);
-      else if (k === '?') hints(!help);
+      else if (k === '?') p.onToggleHelp();
       else if (k === 'c') p.onToggleCritical();
       else if (k === 'escape') {
+        drag.current = null;
+        preview(undefined);
         p.onSelectionChange([]);
         arm(false);
         p.onMeasureChange(null);
-        hints(false);
       } else if (k === 'm' || k === 'f') {
         let start = Infinity,
           end = -Infinity;
@@ -250,10 +264,7 @@ export function Timeline(p: Props) {
           }
         }
         if (p.selectedSegment) ({ start, end } = p.selectedSegment);
-        if (k === 'f')
-          setView(
-            end >= start ? focusRange({ start, end: Math.max(start + 1, end) }, bounds) : bounds,
-          );
+        if (k === 'f') focus(start, end);
         else if (end >= start) p.onMeasureChange({ start, end });
         else arm(!measuring);
       } else if (k === '[' || k === ']') {
@@ -263,22 +274,22 @@ export function Timeline(p: Props) {
           connected(true);
           p.onSelectionChange([id], id);
         }
+      } else if (e.target === canvas.current && k === 'enter' && current) {
+        p.onInspectSession(current.sessionId);
       } else if (
         e.target === canvas.current &&
-        ['home', 'end', 'arrowright', 'arrowleft', 'arrowup', 'arrowdown', 'enter'].includes(k)
+        ['home', 'end', 'arrowright', 'arrowleft', 'arrowup', 'arrowdown'].includes(k)
       ) {
         const order = layout.order;
-        const pos = current ? order.indexOf(current) : -1;
+        const pos = cursor?.position ?? -1;
         const i =
           k === 'home'
             ? 0
             : k === 'end'
               ? order.length - 1
-              : k === 'enter'
-                ? pos
-                : pos + (k === 'arrowleft' || k === 'arrowup' ? -1 : 1);
+              : pos + (k === 'arrowleft' || k === 'arrowup' ? -1 : 1);
         const next = order[Math.max(0, Math.min(order.length - 1, i))];
-        if (next) {
+        if (next && next !== current) {
           choose(next.id, e.shiftKey);
           center(next.id);
         }
@@ -291,7 +302,7 @@ export function Timeline(p: Props) {
   });
   function hit({ x, y }: Point) {
     if (x < left) return;
-    const row = layout.visible(top + y, top + y)[0];
+    const row = layout.row(top + y);
     if (!row) return;
     let found: Span | undefined,
       best = Infinity;
@@ -328,14 +339,17 @@ export function Timeline(p: Props) {
     return markerHit ?? matchHit ?? found;
   }
   function down(e: PointerEvent<HTMLCanvasElement>) {
-    if (e.button > 1) return;
+    if (e.button > 1 || drag.current) return;
+    if (e.button === 1) e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     const pos = point(e);
     drag.current = {
       ...pos,
       view,
       mode: e.button === 1 || e.shiftKey ? 'pan' : measuring ? 'measure' : 'area',
-      add: e.shiftKey || e.metaKey,
+      add: e.shiftKey || e.metaKey || e.ctrlKey,
+      moved: false,
+      pointerId: e.pointerId,
     };
     hover(undefined);
   }
@@ -347,6 +361,9 @@ export function Timeline(p: Props) {
       hover(span ? { span, x: e.clientX, y: e.clientY } : undefined);
       return;
     }
+    if (d.pointerId !== e.pointerId) return;
+    if (!d.moved && Math.hypot(d.x - pos.x, d.y - pos.y) < 4) return;
+    d.moved = true;
     if (d.mode === 'pan') {
       const delta = ((d.x - pos.x) * duration) / plot;
       setView(fitRange({ start: d.view.start + delta, end: d.view.end + delta }, bounds));
@@ -361,12 +378,13 @@ export function Timeline(p: Props) {
   }
   function up(e: PointerEvent<HTMLCanvasElement>) {
     const d = drag.current;
-    if (!d) return;
+    if (!d || d.pointerId !== e.pointerId) return;
     drag.current = null;
     preview(undefined);
     const pos = point(e);
-    if (Math.hypot(d.x - pos.x, d.y - pos.y) < 4) {
-      const row = layout.visible(top + pos.y, top + pos.y)[0];
+    if (!d.moved && Math.hypot(d.x - pos.x, d.y - pos.y) < 4) {
+      if (e.button === 1) return;
+      const row = layout.row(top + pos.y);
       if (row?.group) {
         if (pos.x < left) {
           const next = new Set(folded);
@@ -404,12 +422,6 @@ export function Timeline(p: Props) {
           </button>,
           actions,
         )}
-      {help && (
-        <div className="timeline-help">
-          Drag selects across tracks · Shift + drag pans · W S zoom · A D pan · F focus · M measure
-          · C critical path · [ ] follow links
-        </div>
-      )}
       <canvas
         onDoubleClick={() => setView(bounds)}
         title="Double-click to fit the full timeline"
@@ -452,10 +464,15 @@ export function Timeline(p: Props) {
             data-measure-start={p.measurement?.start}
             data-measure-end={p.measurement?.end}
             data-logical-track-count={layout.tracks}
+            onDoubleClick={(e) => {
+              const span = hit(point(e));
+              if (span) focus(span.startTime, span.endTime);
+            }}
             onPointerDown={down}
             onPointerMove={move}
             onPointerUp={up}
-            onPointerCancel={() => {
+            onLostPointerCapture={(e) => {
+              if (drag.current?.pointerId !== e.pointerId) return;
               drag.current = null;
               preview(undefined);
             }}
@@ -486,7 +503,8 @@ export function Timeline(p: Props) {
             top: Math.min(innerHeight - 35, tip.y + 12),
           }}
         >
-          {formatDuration(tip.span.endTime - tip.span.startTime)} {tip.span.name}
+          <span>{formatDuration(tip.span.endTime - tip.span.startTime)}</span>{' '}
+          <strong>{tip.span.name}</strong>
         </div>
       )}
       <span className="timeline-sr-status" aria-live="polite">

@@ -1,12 +1,12 @@
+import { copyText } from './lib/clipboard';
 import { Graders } from './components/Graders';
 import { localKey, LocalHost } from './lib/local-host';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, FolderOpen, X, Keyboard, LoaderCircle, Menu, Link } from 'lucide-react';
 import { Workspace } from './components/Workspace';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, topLevelSessions } from './components/Sidebar';
 import type { LoadDetail } from './components/SpanDetails';
 import { readSessionLink, sessionPath, type SessionLink } from './lib/session-link';
-import { ParserPool } from './lib/parser-pool';
 import { SessionStore, type ScanProgress, type SessionGraph } from './lib/session-store';
 import type { ParsedSession, SessionEntry } from './types';
 const demoIds = ['demo-root', 'demo-parser', 'demo-timeline', 'demo-review'];
@@ -14,10 +14,64 @@ const bytes = (n: number) =>
   n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(1)} MB`;
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const isEngineError = (message: string) => message.includes('parser engine could not be loaded');
-const pool = new ParserPool();
 const local = localKey ? new LocalHost(localKey) : undefined;
-const services = { pool, store: new SessionStore(pool) };
-if (import.meta.hot) import.meta.hot.dispose(() => services.store.dispose());
+const store = new SessionStore();
+const loadDetail: LoadDetail = (id, selector, signal) =>
+  store.loadDetails(id, selector, { signal });
+if (import.meta.hot) import.meta.hot.dispose(() => store.dispose());
+
+type Source =
+  | { kind: 'directory'; handle: FileSystemDirectoryHandle }
+  | { kind: 'folder'; files: FileList }
+  | { kind: 'files'; files: File[] }
+  | { kind: 'demo' }
+  | { kind: 'local' }
+  | { kind: 'refresh' };
+
+function openIndex(
+  source: Source,
+  options: { signal: AbortSignal; onProgress: (p: ScanProgress) => void },
+) {
+  switch (source.kind) {
+    case 'directory':
+      return store.openDirectory(source.handle, options);
+    case 'local':
+      return store.openHost(local!, options);
+    case 'refresh':
+      return store.scan(options);
+    case 'demo':
+      return demoFiles(options.signal).then((files) => store.openFiles(files, options));
+    default:
+      return store.openFiles(source.files, options);
+  }
+}
+
+function openLinkedFile(source: Source, id: string, signal: AbortSignal) {
+  if (source.kind === 'directory') return store.openSession(source.handle, id, { signal });
+  const suffix = '-' + id.toLowerCase() + '.jsonl';
+  const file =
+    source.kind === 'files'
+      ? source.files[0]
+      : source.kind === 'folder' &&
+        Array.from(source.files).find(
+          (file) =>
+            /^(?:[^/]+\/)?(?:sessions|archived_sessions)\//.test(file.webkitRelativePath) &&
+            file.name.startsWith('rollout-') &&
+            file.name.toLowerCase().endsWith(suffix),
+        );
+  if (!file) throw new Error('Linked session was not found in the selected folder.');
+  return store.openSessionFile(file, id, { signal });
+}
+
+function demoFiles(signal: AbortSignal) {
+  return Promise.all(
+    demoIds.map(async (id) => {
+      const response = await fetch(`${import.meta.env.BASE_URL}demo/${id}.jsonl`, { signal });
+      if (!response.ok) throw new Error('Could not load the example trace.');
+      return new File([await response.blob()], id + '.jsonl');
+    }),
+  );
+}
 
 let requestedLink: SessionLink | undefined;
 let linkError = '';
@@ -185,7 +239,9 @@ export default function App() {
   const [archive, setArchive] = useState('all');
   const [limit, setLimit] = useState(100);
   const [progress, setProgress] = useState<ScanProgress>();
-  const [graph, setGraph] = useState<SessionGraph>();
+  const [missing, setMissing] = useState(0);
+  const [standalone, setStandalone] = useState(false);
+  const link = useRef(requestedLink);
   const [error, setError] = useState(linkError);
   const [copyStatus, setCopyStatus] = useState('');
   const [busy, setBusy] = useState(false);
@@ -209,179 +265,201 @@ export default function App() {
     return () => query.removeEventListener('change', change);
   }, []);
   const showSidebar = compact && rootId ? drawer : sidebar;
+  const [help, setHelp] = useState(false);
+  const toggleHelp = () => setHelp((shown) => !shown);
   const drawerOpen = compact && !!rootId && drawer;
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (!drawerOpen && !help) return;
     const dismiss = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
         e.preventDefault();
         e.stopPropagation();
-        setDrawer(false);
+        if (help) setHelp(false);
+        else setDrawer(false);
       }
     };
     document.addEventListener('keydown', dismiss, true);
     return () => document.removeEventListener('keydown', dismiss, true);
-  }, [drawerOpen]);
-  const demoCache = useRef<ParsedSession[]>([]);
-  const demoFiles = useRef(new Map<string, File>());
-  const loadDetail = useCallback<LoadDetail>(
-    (id, selector, signal) => {
-      const file = demo ? demoFiles.current.get(id) : undefined;
-      return file
-        ? services.pool.loadDetails(file, selector, { signal })
-        : services.store.loadDetails(id, selector, { signal });
-    },
-    [demo],
-  );
-  const [help, setHelp] = useState(false);
+  }, [drawerOpen, help]);
   const scanAbort = useRef<AbortController | null>(null);
   const loadAbort = useRef<AbortController | null>(null);
   const generation = useRef(0);
 
-  const loadLinkedSession = useCallback(async (handle?: FileSystemDirectoryHandle, file?: File) => {
-    if (!requestedLink) return;
-    scanAbort.current?.abort();
+  function focusSession(id: string) {
+    setDrawer(false);
+    setEvidence(undefined);
+    setFocusId(id);
+    setTurnId('');
+  }
+  function updateGraph(next: SessionGraph) {
+    setMissing(next.missing.length);
+    setSessions(
+      [...next.sessions.values()].sort(
+        (a, b) =>
+          Number(b.metadata.id === next.rootId) - Number(a.metadata.id === next.rootId) ||
+          a.metadata.startTime - b.metadata.startTime ||
+          a.metadata.id.localeCompare(b.metadata.id),
+      ),
+    );
+    if (next.complete && Object.keys(next.errors).length) {
+      const message = Object.values(next.errors)[0];
+      setError(
+        isEngineError(message)
+          ? message
+          : `${Object.keys(next.errors).length} agent session files could not be read. ${message}`,
+      );
+    }
+  }
+  const selectSession = useCallback(async (id: string, matches?: string[]) => {
     loadAbort.current?.abort();
     const controller = new AbortController();
     loadAbort.current = controller;
     const current = ++generation.current;
-    setModal(false);
-    setDemo(false);
     setBusy(true);
     setError('');
-    setProgress(undefined);
-    setEntries([]);
+    setRootId(id);
+    focusSession(id);
+    if (matches?.length) {
+      showThread(false);
+      setEvidence({ session: id, spans: matches, generation: current });
+    }
     setSessions([]);
-    setGraph(undefined);
-    setRootId('');
-    setFocusId('');
-    setTurnId('');
+    setMissing(0);
     try {
-      const parsed = handle
-        ? await services.store.openSession(handle, requestedLink.sessionId, {
-            signal: controller.signal,
-          })
-        : await services.store.openSessionFile(file!, requestedLink.sessionId, {
-            signal: controller.signal,
-          });
-      if (controller.signal.aborted || generation.current !== current) return;
-      if (handle) setSaved(handle);
-      setEntries(services.store.sessions);
-      setSessions([parsed]);
-      setRootId(parsed.metadata.id);
-      setFocusId(parsed.metadata.id);
-
-      const target = requestedLink.turnId;
-      if (target && !parsed.turns.some((turn) => turn.id === target)) {
-        setError(`Turn ${target} was not found in this session. Showing the whole session.`);
-      } else setTurnId(target || '');
+      const next = await store.loadGraph(id, {
+        mode: 'eager',
+        signal: controller.signal,
+        onProgress: (next) => {
+          if (generation.current === current) updateGraph(next);
+        },
+      });
+      if (generation.current === current && next.errors[id]) setError(next.errors[id]);
     } catch (e) {
-      if (!controller.signal.aborted && generation.current === current) setError(errorMessage(e));
+      if (!controller.signal.aborted) setError(errorMessage(e));
     } finally {
       if (generation.current === current) setBusy(false);
     }
   }, []);
 
   const scan = useCallback(
-    async (handle?: FileSystemDirectoryHandle, files?: FileList, refresh = false) => {
-      if (requestedLink && !refresh && !local) {
-        if (handle) await loadLinkedSession(handle);
-        else {
-          const file = Array.from(files || []).find((file) =>
-            file.name.toLowerCase().endsWith(`-${requestedLink.sessionId.toLowerCase()}.jsonl`),
-          );
-          if (file) await loadLinkedSession(undefined, file);
-          else setError(`Session ${requestedLink.sessionId} was not found in the selected folder.`);
-        }
-        return;
-      }
+    async (source: Source) => {
+      const refresh = source.kind === 'refresh';
+      const target = refresh || source.kind === 'demo' ? undefined : link.current;
+      const autoOpen = source.kind === 'files' || source.kind === 'demo';
+      const single = source.kind !== 'local' ? target : undefined;
       scanAbort.current?.abort();
       loadAbort.current?.abort();
-      generation.current++;
+      const current = ++generation.current;
       const controller = new AbortController();
+      const { signal } = controller;
       scanAbort.current = controller;
       setModal(false);
-      setDemo(false);
+      setDrawer(false);
+      setHelp(false);
       setError('');
+      setProgress(undefined);
       setEntries([]);
-      if (local) setBusy(true);
       setSessions([]);
       setRootId('');
       setFocusId('');
-      setGraph(undefined);
-      setBusy(!!local);
-      const options = {
-        signal: controller.signal,
-        onProgress: (p: ScanProgress) => {
-          if (!controller.signal.aborted) {
-            setProgress(p);
-            setEntries(p.sessions);
-          }
-        },
-      };
+      setTurnId('');
+      setMissing(0);
+      setNative(false);
+      setBusy(Boolean(single || autoOpen || source.kind === 'local' || (refresh && local)));
+      if (!refresh) {
+        setDemo(source.kind === 'demo');
+        setStandalone(autoOpen || !!single);
+        setQuery('');
+        setArchive('all');
+        setLimit(100);
+      }
+      if (!autoOpen && !single) setSidebar(true);
+      if (!target && location.pathname.startsWith('/session/')) {
+        history.replaceState(null, '', '/');
+        link.current = undefined;
+      }
+
       try {
-        const index =
-          local && !handle && !files
-            ? await services.store.openHost(local, options)
-            : refresh
-              ? await services.store.scan(options)
-              : handle
-                ? await services.store.openDirectory(handle, options)
-                : await services.store.openFiles(Array.from(files!), options);
-        if (!controller.signal.aborted) {
+        const options = {
+          signal,
+          onProgress: (p: ScanProgress) => {
+            if (signal.aborted) return;
+            setProgress(p);
+            if (!autoOpen) setEntries(p.sessions);
+          },
+        };
+        if (single) {
+          // Keep a failed deep link retryable. Once opened, later picks are independent.
+          const parsed = await openLinkedFile(source, single.sessionId, signal);
+          if (signal.aborted) return;
+          setEntries(store.sessions);
+          openLinked(parsed, single);
+        } else {
+          const index = await openIndex(source, options);
+          if (signal.aborted) return;
           setNative(index.source === 'local');
           setEntries(index.sessions);
-          if (local && requestedLink && !refresh) {
-            const graph = await services.store.loadGraph(requestedLink.sessionId, {
-              mode: 'lazy',
-              signal: controller.signal,
-            });
-            const session = graph.sessions.get(requestedLink.sessionId);
+          if (target) {
+            const graph = await store.loadGraph(target.sessionId, { mode: 'lazy', signal });
+            if (signal.aborted) return;
+            const session = graph.sessions.get(target.sessionId);
             if (!session) throw new Error('Linked session is unavailable in this snapshot.');
-            if (controller.signal.aborted) return;
-            setSessions([session]);
-            setRootId(session.metadata.id);
-            setFocusId(session.metadata.id);
-            if (session.turns.some((t) => t.id === requestedLink?.turnId))
-              setTurnId(requestedLink.turnId ?? '');
-            else if (requestedLink.turnId) setError('Linked turn was not found.');
+            openLinked(session, target);
+          } else if (autoOpen) {
+            const roots = topLevelSessions(index.sessions, true);
+            if (roots.length === 1) await selectSession(roots[0].id);
+            else setSidebar(true);
           }
-          if (handle) setSaved(handle);
-          if (index.errors.length)
+          if (!signal.aborted && index.errors.length)
             setError(
               isEngineError(index.errors[0])
                 ? index.errors[0]
-                : `${index.errors.length} session files could not be read. ${index.errors[0]}`,
+                : index.errors.length + ' session files could not be read. ' + index.errors[0],
             );
         }
+        if (!signal.aborted && source.kind === 'directory') setSaved(source.handle);
       } catch (e) {
-        if (!controller.signal.aborted) setError(errorMessage(e));
+        if (!signal.aborted) setError(errorMessage(e));
       } finally {
-        if (local && !controller.signal.aborted) setBusy(false);
+        if (!signal.aborted) setProgress(undefined);
+        if (generation.current === current) setBusy(false);
+      }
+      function openLinked(parsed: ParsedSession, target: SessionLink) {
+        link.current = undefined;
+        setSessions([parsed]);
+        setRootId(parsed.metadata.id);
+        setFocusId(parsed.metadata.id);
+        if (target.turnId && !parsed.turns.some((t) => t.id === target.turnId))
+          setError(
+            `Turn ${target.turnId} was not found in this session. Showing the whole session.`,
+          );
+        else setTurnId(target.turnId || '');
       }
     },
-    [loadLinkedSession],
+    [selectSession],
   );
 
   useEffect(() => {
+    const initial = generation.current;
     let cancelled = false;
+    const current = () => !cancelled && generation.current === initial;
     if (local) {
-      void scan();
+      void scan({ kind: 'local' });
       return () => {
         scanAbort.current?.abort();
       };
     }
-    void services.store
+    void store
       .restoreDirectory()
       .then(async (handle) => {
-        if (cancelled) return;
+        if (!current()) return;
         setSaved(handle);
-        if (handle && (await services.store.hasDirectoryPermission(handle))) {
-          if (!cancelled) void scan(handle);
-        } else if (!cancelled) setModal(true);
+        if (handle && (await store.hasDirectoryPermission(handle))) {
+          if (current()) void scan({ kind: 'directory', handle });
+        } else if (current()) setModal(true);
       })
       .catch(() => {
-        if (!cancelled) setModal(true);
+        if (current()) setModal(true);
       });
     return () => {
       cancelled = true;
@@ -409,136 +487,19 @@ export default function App() {
       ? evidence
       : undefined;
   const turn = focused?.turns.find((t) => t.id === turnId);
-  function focusSession(id: string) {
-    setDrawer(false);
-    setEvidence(undefined);
-    setFocusId(id);
-    setTurnId('');
-  }
   function backToSessions() {
+    if (location.pathname.startsWith('/session/')) history.replaceState(null, '', '/');
     loadAbort.current?.abort();
     generation.current++;
     setRootId('');
     setFocusId('');
     setSessions([]);
-
     setTurnId('');
-    setGraph(undefined);
+    setMissing(0);
+    setSidebar(true);
+    setDrawer(false);
     setBusy(false);
     setError('');
-  }
-  function updateGraph(next: SessionGraph) {
-    setGraph(next);
-    setSessions(
-      [...next.sessions.values()].sort(
-        (a, b) =>
-          Number(b.metadata.id === next.rootId) - Number(a.metadata.id === next.rootId) ||
-          a.metadata.startTime - b.metadata.startTime ||
-          a.metadata.id.localeCompare(b.metadata.id),
-      ),
-    );
-    if (next.complete && Object.keys(next.errors).length) {
-      const message = Object.values(next.errors)[0];
-      setError(
-        isEngineError(message)
-          ? message
-          : `${Object.keys(next.errors).length} agent session files could not be read. ${message}`,
-      );
-    }
-  }
-  async function selectSession(id: string, fromFiles = false, matches?: string[]) {
-    if (demo && !fromFiles) {
-      const ids = new Set([id]);
-      for (let previous = 0; previous !== ids.size;) {
-        previous = ids.size;
-        for (const s of demoCache.current)
-          if (ids.has(s.metadata.id)) {
-            for (const child of demoCache.current)
-              if (
-                child.metadata.parentId === s.metadata.id ||
-                s.metadata.childIds.includes(child.metadata.id)
-              )
-                ids.add(child.metadata.id);
-          }
-      }
-      setSessions(demoCache.current.filter((s) => ids.has(s.metadata.id)));
-      setRootId(id);
-      focusSession(id);
-      return;
-    }
-    loadAbort.current?.abort();
-    const controller = new AbortController();
-    loadAbort.current = controller;
-    const current = ++generation.current;
-    setBusy(true);
-    setError('');
-    setRootId(id);
-    focusSession(id);
-    if (matches?.length) {
-      showThread(false);
-      setEvidence({ session: id, spans: matches, generation: current });
-    }
-    setSessions([]);
-    setGraph(undefined);
-    try {
-      const next = await services.store.loadGraph(id, {
-        mode: 'eager',
-        signal: controller.signal,
-        onProgress: (next) => {
-          if (generation.current === current) updateGraph(next);
-        },
-      });
-      if (generation.current === current && next.errors[id]) setError(next.errors[id]);
-    } catch (e) {
-      if (!controller.signal.aborted) setError(errorMessage(e));
-    } finally {
-      if (generation.current === current) setBusy(false);
-    }
-  }
-  async function loadDemo() {
-    scanAbort.current?.abort();
-    loadAbort.current?.abort();
-    const current = ++generation.current;
-    const controller = new AbortController();
-    loadAbort.current = controller;
-    setModal(false);
-    setBusy(true);
-    setError('');
-    setProgress(undefined);
-    setGraph(undefined);
-    try {
-      const parsed = await Promise.all(
-        demoIds.map(async (id) => {
-          const response = await fetch(`${import.meta.env.BASE_URL}demo/${id}.jsonl`, {
-            signal: controller.signal,
-          });
-          if (!response.ok) throw new Error('Could not load the example trace.');
-          const file = new File([await response.blob()], `${id}.jsonl`);
-          const session = await services.pool.parseSession(file, { signal: controller.signal });
-          demoFiles.current.set(session.metadata.id, file);
-          return session;
-        }),
-      );
-      if (generation.current !== current) return;
-      demoCache.current = parsed;
-      setSessions(parsed);
-      setEntries(
-        parsed.map((s) => ({
-          ...s.metadata,
-          path: `demo/${s.metadata.id}.jsonl`,
-          size: 0,
-          modified: 0,
-          archived: false,
-        })),
-      );
-      setDemo(true);
-      setRootId(parsed[0].metadata.id);
-      focusSession(parsed[0].metadata.id);
-    } catch (e) {
-      if (generation.current === current && !controller.signal.aborted) setError(errorMessage(e));
-    } finally {
-      if (generation.current === current) setBusy(false);
-    }
   }
   async function openDirectory() {
     try {
@@ -550,7 +511,7 @@ export default function App() {
           }) => Promise<FileSystemDirectoryHandle>;
         }
       ).showDirectoryPicker({ mode: 'read', id: 'codex-sessions' });
-      await scan(handle);
+      await scan({ kind: 'directory', handle });
     } catch (e) {
       if ((e as Error).name !== 'AbortError') setError(errorMessage(e));
     }
@@ -558,7 +519,8 @@ export default function App() {
   async function reconnect() {
     if (!saved) return;
     try {
-      if (await services.store.requestDirectoryPermission(saved)) await scan(saved);
+      if (await store.requestDirectoryPermission(saved))
+        await scan({ kind: 'directory', handle: saved });
       else setError('Folder access was not granted. Choose the folder again to continue.');
     } catch (e) {
       setError(errorMessage(e));
@@ -584,53 +546,10 @@ export default function App() {
       setError('Choose one or more Codex .jsonl files.');
       return;
     }
-    if (requestedLink && files.length === 1) {
-      await loadLinkedSession(undefined, files[0]);
-      return;
-    }
-    scanAbort.current?.abort();
-    loadAbort.current?.abort();
-    generation.current++;
-    const controller = new AbortController();
-    scanAbort.current = controller;
-    setModal(false);
-    setDemo(false);
-    setNative(false);
-    setQuery('');
-    setArchive('all');
-    setBusy(true);
-    setEntries([]);
-    setSessions([]);
-    setRootId('');
-    setFocusId('');
-    setGraph(undefined);
-    setError('');
-    setProgress(undefined);
-    try {
-      const index = await services.store.openFiles(files, {
-        signal: controller.signal,
-        onProgress: (p) => {
-          if (!controller.signal.aborted) setProgress(p);
-        },
-      });
-      if (controller.signal.aborted) return;
-      setEntries(index.sessions);
-      const children = new Set(index.sessions.flatMap((e) => e.childIds));
-      const parents = new Set(index.sessions.map((e) => e.id));
-      const roots = index.sessions.filter(
-        (e) => !children.has(e.id) && !(e.parentId && parents.has(e.parentId)),
-      );
-      if (roots.length === 1) await selectSession(roots[0].id, true);
-      else setSidebar(true);
-      if (!controller.signal.aborted && index.errors.length)
-        setError(index.errors.length + ' files could not be read as Codex rollouts.');
-    } catch (e) {
-      if (!controller.signal.aborted) setError(errorMessage(e));
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-    }
+    if (files.length > 1) link.current = undefined;
+    await scan({ kind: 'files', files });
   }
-  const scanning = progress && progress.phase !== 'complete' && !scanAbort.current?.signal.aborted;
+  const scanning = progress && progress.phase !== 'complete';
   const rootTitle =
     entries.find((s) => s.id === rootId)?.title || root?.metadata.title || 'Session viewer';
   return (
@@ -687,25 +606,19 @@ export default function App() {
             <Graders
               host={local}
               sessions={entries}
-              onOpen={(id, matches) => void selectSession(id, false, matches)}
+              onOpen={(id, matches) => void selectSession(id, matches)}
             />
           )}
           {demo && <span className="demo-label">Example trace</span>}
           {!!focused && !demo && (
             <button
-              onClick={() => {
-                void navigator.clipboard
-                  .writeText(
-                    new URL(
-                      sessionPath(focused.metadata.id, turnId || undefined),
-                      window.location.origin,
-                    ).href,
-                  )
-                  .then(
-                    () => setCopyStatus('Link copied'),
-                    () => setCopyStatus('Could not copy link'),
-                  );
-              }}
+              onClick={() =>
+                void copyText(
+                  () =>
+                    new URL(sessionPath(focused.metadata.id, turnId || undefined), location.origin)
+                      .href,
+                ).then((ok) => setCopyStatus(ok ? 'Link copied' : 'Could not copy link'))
+              }
             >
               <Link size={16} /> {copyStatus || (turnId ? 'Copy turn link' : 'Copy session link')}
             </button>
@@ -713,13 +626,14 @@ export default function App() {
           <button
             className="icon-button"
             aria-label="Keyboard shortcuts"
-            onClick={() => setHelp(!help)}
+            aria-expanded={help}
+            onClick={toggleHelp}
           >
             <Keyboard size={18} />
           </button>
           <button onClick={() => picks.current?.click()}>Open files</button>
           {local ? (
-            <button onClick={() => void scan(undefined, undefined, true)}>
+            <button onClick={() => void scan({ kind: 'local' })}>
               <FolderOpen size={16} />
               {native ? 'Local server · Refresh' : 'Local server'}
             </button>
@@ -759,7 +673,8 @@ export default function App() {
             busy={busy}
             scanning={!!scanning}
             demo={demo}
-            onRefresh={() => void scan(undefined, undefined, true)}
+            standalone={standalone}
+            onRefresh={() => void scan({ kind: 'refresh' })}
             onExport={exportIndex}
           />
         )}
@@ -804,7 +719,10 @@ export default function App() {
               <button
                 onClick={() => {
                   scanAbort.current?.abort();
-                  setProgress((p) => (p ? { ...p, phase: 'complete' } : p));
+                  setProgress(undefined);
+                  setEntries(store.sessions);
+                  setSidebar(true);
+                  if (!rootId) setBusy(false);
                 }}
               >
                 Stop
@@ -818,11 +736,12 @@ export default function App() {
               sessions={sessions}
               thread={thread}
               showThread={showThread}
+              toggleHelp={toggleHelp}
               focus={focused}
               root={rootId}
               turn={turn}
               loading={busy}
-              missing={graph?.missing.length ?? 0}
+              missing={missing}
               load={loadDetail}
               inspect={focusSession}
             />
@@ -849,7 +768,7 @@ export default function App() {
                   <button className="primary" onClick={() => setModal(true)}>
                     <FolderOpen size={16} /> Open .codex folder
                   </button>
-                  <button onClick={() => void loadDemo()}>Explore example</button>
+                  <button onClick={() => void scan({ kind: 'demo' })}>Explore example</button>
                 </div>
               )}
             </div>
@@ -873,8 +792,14 @@ export default function App() {
             <dd>Pan left / right</dd>
             <dt>Ctrl + wheel</dt>
             <dd>Zoom at cursor</dd>
+            <dt>Drag</dt>
+            <dd>Select spans across tracks</dd>
             <dt>Shift + drag</dt>
             <dd>Pan timeline</dd>
+            <dt>Double-click</dt>
+            <dd>Focus a span or reset on the ruler</dd>
+            <dt>Enter</dt>
+            <dd>Inspect the selected agent on the timeline</dd>
             <dt>Shift + click</dt>
             <dd>Add / remove selection</dd>
             <dt>C</dt>
@@ -891,6 +816,8 @@ export default function App() {
             <dd>Find actions · Enter / Shift + Enter to step</dd>
             <dt>F</dt>
             <dd>Center and zoom to selection</dd>
+            <dt>?</dt>
+            <dd>Show or hide shortcuts</dd>
           </dl>
         </div>
       )}
@@ -898,11 +825,11 @@ export default function App() {
         <OpenDialog
           onClose={() => setModal(false)}
           onOpen={() => void openDirectory()}
-          onFiles={(files) => void scan(undefined, files)}
+          onFiles={(files) => void scan({ kind: 'folder', files })}
           onImport={() => picks.current?.click()}
-          onDemo={() => void loadDemo()}
-          sessionLink={requestedLink}
-          onFile={(file) => void loadLinkedSession(undefined, file)}
+          onDemo={() => void scan({ kind: 'demo' })}
+          sessionLink={link.current}
+          onFile={(file) => void scan({ kind: 'files', files: [file] })}
           saved={!!saved}
           onReconnect={() => void reconnect()}
         />

@@ -55,6 +55,12 @@ test('the right dock reserves space across tab and selection changes without cov
   expect(await width()).toBe(fixed - 20);
   await button(page, 'Collapse details panel').click();
   expect(await width()).toBe(wide);
+  const rect = (await separator.boundingBox())!;
+  await page.mouse.move(rect.x + 120, rect.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 120, rect.y - 130);
+  await page.mouse.up();
+  expect((await panel.boundingBox())!.height).toBe(169);
   await button(page, 'Statistics').click();
   expect(await width()).toBe(wide);
   expect(await windowBounds(page)).toEqual(bounds);
@@ -109,6 +115,39 @@ test('Split links Thread and trace in both directions and keeps navigation usabl
   await button(page, 'Turn').click();
   await expect(panel.locator('.session-log')).toBeVisible();
   await expect(panel.getByRole('separator')).toHaveAttribute('aria-orientation', 'vertical');
+  await button(page, 'Dock below trace').click();
+  await button(page, 'Thread').click();
+  await button(page, 'Split view').click();
+  await expect(panel.getByRole('separator')).toHaveAttribute('aria-orientation', 'horizontal');
+});
+
+test('a search jump keeps narrow Split rows contiguous on every frame', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  await example(page);
+  await button(page, 'Split view').click();
+  await page.keyboard.press('/');
+  await page.getByLabel('Action name').selectOption('CommandExecution');
+  // A check at the destination misses transient gaps and overlaps during the jump.
+  const discontinuity = await button(page, 'Next match').evaluate(async (next) => {
+    (next as HTMLButtonElement).click();
+    const list = document.querySelector('.session-log-scroll')!;
+    const viewport = list.getBoundingClientRect();
+    let worst = 0;
+    for (let frame = 0; frame < 12; frame++) {
+      await new Promise(requestAnimationFrame);
+      let bottom = viewport.top;
+      for (const row of list.querySelectorAll('.session-log-virtual-row')) {
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+        worst = Math.max(worst, Math.abs(bottom - Math.max(rect.top, viewport.top)));
+        bottom = rect.bottom;
+      }
+      worst = Math.max(worst, viewport.bottom - bottom);
+    }
+    return worst;
+  });
+  expect(discontinuity).toBeLessThanOrEqual(1);
+  await expect(page.locator('.session-log-entry[aria-current=true]').first()).toBeInViewport();
 });
 
 test('find highlights exact calls, steps in time order, isolates results, and restores context', async ({

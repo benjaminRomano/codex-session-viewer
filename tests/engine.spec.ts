@@ -90,7 +90,9 @@ test('worker initialization retries a stale HTML asset response without a WASM c
   page,
 }) => {
   let requests = 0;
-  await page.route('**/*.wasm*', async (route) => {
+  // Vite also serves a JavaScript URL module at *.wasm?import&url. Only
+  // the binary fetch goes through the initializer's retry logic.
+  await page.route('**/*.wasm', async (route) => {
     requests++;
     if (requests === 1)
       await route.fulfill({

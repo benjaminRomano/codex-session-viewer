@@ -188,15 +188,8 @@ export class SessionStore {
   private traces = new TraceCache();
   private host?: LocalHost;
   async openHost(host: LocalHost, options: ScanOptions = {}): Promise<SessionIndex> {
-    this.cancel();
+    this.resetSource('local');
     this.host = host;
-    this.activeCache = undefined;
-    this.directory = undefined;
-    this.source = 'local';
-    this.traces = new TraceCache();
-    this.refs.clear();
-    this.entries.clear();
-    this.titles.clear();
     const listing = await host.list(options.signal);
     check(options.signal);
     for (const entry of listing.sessions) {
@@ -225,7 +218,13 @@ export class SessionStore {
   private scanAbort?: AbortController;
   private detailAbort?: AbortController;
 
-  constructor(private readonly parser: ParserService = new ParserPool()) {
+  // The native host parses its own rollouts. Start browser workers only when
+  // a file actually needs parsing, including when switching away from the host.
+  private get parser(): ParserService {
+    return (this.service ??= new ParserPool());
+  }
+
+  constructor(private service?: ParserService) {
     try {
       const raw = globalThis.localStorage?.getItem(CACHE_KEY);
       const cached = raw && (JSON.parse(raw) as CacheData);
@@ -281,20 +280,27 @@ export class SessionStore {
     return this.scan(options);
   }
 
+  private resetSource(source: SessionIndex['source']) {
+    this.cancel();
+    this.graph = undefined;
+    this.directory = undefined;
+    this.host = undefined;
+    this.source = source;
+    this.folderId = source === 'files' ? `upload:${crypto.randomUUID()}` : '';
+    this.activeCache = source === 'files' ? { entries: {}, touched: Date.now() } : undefined;
+    this.traces = new TraceCache();
+    this.refs.clear();
+    this.entries.clear();
+    this.titles.clear();
+  }
+
   private async prepareDirectory(
     handle: FileSystemDirectoryHandle,
     signal?: AbortSignal,
   ): Promise<void> {
     check(signal);
-    this.cancel();
+    this.resetSource('directory');
     this.directory = handle;
-    this.host = undefined;
-    this.source = 'directory';
-    this.activeCache = undefined;
-    this.traces = new TraceCache();
-    this.refs.clear();
-    this.entries.clear();
-    this.titles.clear();
     const saved = await this.readSavedDirectory();
     let same = false;
     try {
@@ -349,16 +355,7 @@ export class SessionStore {
     options: ParseOptions = {},
   ): Promise<ParsedSession> {
     check(options.signal);
-    this.cancel();
-    this.directory = undefined;
-    this.host = undefined;
-    this.source = 'files';
-    this.folderId = `upload:${crypto.randomUUID()}`;
-    this.activeCache = { entries: {}, touched: Date.now() };
-    this.traces = new TraceCache();
-    this.refs.clear();
-    this.entries.clear();
-    this.titles.clear();
+    this.resetSource('files');
     return this.openSessionRef(
       { path: file.name, getFile: () => Promise.resolve(file) },
       id,
@@ -428,16 +425,7 @@ export class SessionStore {
     options: ScanOptions = {},
   ): Promise<SessionIndex> {
     check(options.signal);
-    this.cancel();
-    this.directory = undefined;
-    this.host = undefined;
-    this.source = 'files';
-    this.folderId = `upload:${crypto.randomUUID()}`;
-    this.activeCache = { entries: {}, touched: Date.now() };
-    this.traces = new TraceCache();
-    this.refs.clear();
-    this.entries.clear();
-    this.titles.clear();
+    this.resetSource('files');
     let indexFile: File | undefined;
     for (const file of Array.from(files as ArrayLike<File>)) {
       // Only explicit picks and drops lack a relative path. Generate unique
@@ -695,12 +683,12 @@ export class SessionStore {
     options: ParseOptions = {},
   ): Promise<SessionDetail> {
     this.detailAbort?.abort();
-    if (!this.parser.loadDetails)
-      throw new Error('Full selected details are unavailable in this parser.');
     const entry = this.entries.get(sessionId);
     const ref = entry && this.refs.get(entry.path);
     if (entry && this.host) return this.host.detail(entry.path, selector, options.signal);
     if (!ref) throw new Error('The selected session is not available in this directory.');
+    if (!this.parser.loadDetails)
+      throw new Error('Full selected details are unavailable in this parser.');
     const controller = new AbortController();
     this.detailAbort = controller;
     const externalAbort = () => controller.abort();
@@ -750,7 +738,7 @@ export class SessionStore {
 
   dispose(): void {
     this.cancel();
-    this.parser.dispose?.();
+    this.service?.dispose?.();
   }
 
   private async readTrace(ref: FileRef, signal: AbortSignal) {

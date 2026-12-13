@@ -23,7 +23,7 @@ import './session-log.css';
 
 export interface ThreadBookmark {
   filters?: { agent: string; category: string; query: string };
-  position?: { key: string; offset: number; measurements: VirtualItem[] };
+  position?: { key: string; offset: number; measurements: VirtualItem[]; selectedId?: string };
 }
 interface SessionLogProps {
   bookmark?: ThreadBookmark;
@@ -33,6 +33,7 @@ interface SessionLogProps {
   onFocus: (span: Span) => void;
   scopeKey?: string;
   fullPage?: boolean;
+  selectedId?: string;
 }
 interface LogItem {
   entry: LogEntry;
@@ -72,6 +73,7 @@ function contentSpan(item: LogItem): Span {
 
 function LogCard({
   item,
+  selected,
   expanded,
   onExpand,
   load,
@@ -79,6 +81,7 @@ function LogCard({
   onFocus,
 }: {
   item: LogItem;
+  selected: boolean;
   expanded: boolean;
   onExpand: () => void;
   load: LoadDetail;
@@ -125,6 +128,7 @@ function LogCard({
   return (
     <article
       className={`session-log-entry role-${entry.role}${expanded ? ' expanded' : ''}`}
+      aria-current={selected || undefined}
       data-track={span.track}
       data-log-id={entry.id}
       data-span-id={span.id}
@@ -219,12 +223,20 @@ function LogCard({
 /** Present the engine's canonical entries; no record or operation classification. */
 function LogFeed({
   bookmark,
+  selectedId,
+  reveal,
+  followed,
   feedKey,
   items,
   load,
   onHover,
   onFocus,
-}: Omit<SessionLogProps, 'sessions' | 'scopeKey'> & { items: LogItem[]; feedKey: string }) {
+}: Omit<SessionLogProps, 'sessions' | 'scopeKey'> & {
+  items: LogItem[];
+  feedKey: string;
+  followed: { current: string | undefined };
+  reveal?: () => void;
+}) {
   const [expansion, setExpansion] = useState<{ current: string | null; previous: string | null }>({
     current: null,
     previous: null,
@@ -285,8 +297,33 @@ function LogFeed({
     // thousands of pixels. Rows spanning the fold must not move that anchor.
     return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
   };
-  // Save measured heights only on navigation. Thread stays unmounted while
-  // inspecting the timeline, including any expanded payload.
+  // Follow a timeline selection once, even across filter remounts. A tool's
+  // result can be far from its call, so keep either visible phase in place.
+  useEffect(() => {
+    if (selectedId === followed.current) return;
+    if (!selectedId) {
+      followed.current = undefined;
+      return;
+    }
+    // Initial virtual rows use estimates. In a narrow dock a two-line tool row
+    // can be twice as tall. Wait for layout before deciding a phase is visible.
+    const frame = requestAnimationFrame(() => {
+      const el = scroll.current;
+      if (!el) return;
+      followed.current = selectedId;
+      const viewport = el.getBoundingClientRect();
+      for (const entry of el.querySelectorAll('.session-log-entry[aria-current="true"]')) {
+        const row = entry.getBoundingClientRect();
+        const visible = Math.min(row.bottom, viewport.bottom) - Math.max(row.top, viewport.top);
+        if (visible >= Math.min(20, row.height)) return;
+      }
+      const index = items.findIndex((item) => item.span.id === selectedId);
+      if (index !== -1) virtualizer.scrollToIndex(index, { align: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedId, followed, items, virtualizer]);
+
+  // Save measured heights only on navigation.
   useLayoutEffect(() => {
     const el = scroll.current;
     return () => {
@@ -294,10 +331,11 @@ function LogFeed({
         bookmark.position = {
           key: feedKey,
           offset: el.scrollTop,
+          selectedId: followed.current,
           measurements: virtualizer.takeSnapshot(),
         };
     };
-  }, [bookmark, feedKey, virtualizer]);
+  }, [bookmark, feedKey, followed, virtualizer]);
   useEffect(() => () => hoverCallback.current(null), []);
   return (
     <div className="session-log" data-entry-count={items.length}>
@@ -307,6 +345,11 @@ function LogFeed({
           : items.length
             ? `${items.length.toLocaleString()} entries`
             : 'No log entries in this scope'}
+        {reveal && (
+          <button className="text-button" onClick={reveal}>
+            Clear filters to show selection
+          </button>
+        )}
       </div>
       <div
         className="session-log-scroll"
@@ -328,6 +371,7 @@ function LogFeed({
               >
                 <LogCard
                   item={item}
+                  selected={selectedId === item.span.id}
                   expanded={expansion.current === item.entry.id}
                   onExpand={() =>
                     setExpansion((previous) => ({
@@ -357,7 +401,9 @@ export function SessionLog({
   scopeKey,
   fullPage,
   bookmark,
+  selectedId,
 }: SessionLogProps) {
+  const followed = useRef(bookmark?.position?.selectedId);
   const [agent, pickAgent] = useState(bookmark?.filters?.agent ?? '');
   const [category, filter] = useState(bookmark?.filters?.category ?? 'All');
   const [query, search] = useState(bookmark?.filters?.query ?? '');
@@ -407,6 +453,20 @@ export function SessionLog({
       ].some((value) => value?.toLowerCase().includes(needle));
     });
   }, [items, query, agent, category]);
+  const hiddenSelection = useMemo(
+    () =>
+      selectedId &&
+      items !== filtered &&
+      !filtered.some((item) => item.span.id === selectedId) &&
+      items.some((item) => item.span.id === selectedId),
+    [items, filtered, selectedId],
+  );
+  function reveal() {
+    followed.current = undefined;
+    pickAgent('');
+    filter('All');
+    search('');
+  }
   return (
     <>
       {fullPage && (
@@ -451,6 +511,9 @@ export function SessionLog({
         key={feedKey}
         feedKey={feedKey}
         bookmark={bookmark}
+        selectedId={selectedId}
+        followed={followed}
+        reveal={hiddenSelection ? reveal : undefined}
         items={filtered}
         load={load}
         onHover={onHover}

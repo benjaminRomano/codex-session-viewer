@@ -887,6 +887,8 @@ export default function App() {
             <dd>Show / hide links for selected spans</dd>
             <dt>[ / ]</dt>
             <dd>Follow previous / next link</dd>
+            <dt>/</dt>
+            <dd>Find actions · Enter / Shift + Enter to step</dd>
             <dt>F</dt>
             <dd>Center and zoom to selection</dd>
           </dl>

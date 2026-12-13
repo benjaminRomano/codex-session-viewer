@@ -2,6 +2,18 @@
 
 This file records decisions and failed approaches so a later agent can resume from evidence rather than rediscovering the project. Read this together with the parser, loading, and Perfetto reference documents.
 
+## Stable dock and action search
+
+The viewer starts with the bottom dock. Split opens Thread at the right when space permits. A 420 px default column leaves a 778 px trace with the navigation open at 1,440 px. The resize limit protects at least 480 px of timeline. Below 836 px of available workspace, the viewer stacks the dock without overwriting the saved placement. An explicitly closed right dock returns to collapsed bottom mode so subsequent selections cannot shrink the trace unexpectedly. A change of placement scales the plot to fit the same time window. Tab changes and clearing a selection leave the reserved width intact.
+
+The first narrow comparison layout wasted half the inspector on two rows. It now sizes to the table, capped at half the dock. The compact statistics table omits the separate Track column and adds the track to repeated labels. Below 475 px, the Average column is available through the operation tooltip. The canvas uses 20 px lanes and keeps the same failure-marker hit area.
+
+Find uses case-insensitive literal matching of operation names, track labels and the first 512 characters of shell previews. It never opens source details while typing. At most 200 action names are mounted in the menu. Typing narrows a larger list. Results stay chronological. The first isolation pass mistakenly moved a command from Code mode to Commands when its wrapper was filtered out. Lane placement now uses the original Rust cellWindow reference. Only matches affects the trace, including links whose two endpoints are visible. Following a hidden entry or opening Statistics or Critical path restores the surrounding timeline. Select matches and Summary aggregate the matched spans through the existing worker. The Thread and Find queries are ephemeral. A hidden Thread selection can be revealed by clearing its filters.
+
+A first attempt to reveal a selection after clearing Thread filters checked the virtualizer's initial estimates. The dock wraps many tool rows onto two lines, so an entry that looked visible by estimate could be below the viewport. The feed now checks the mounted call and result rectangles after layout. A selection change scrolls once, leaving subsequent manual scrolling intact. Both the reveal and distant-selection regressions passed four consecutive runs in Chrome.
+
+External Chrome verified a fixed trace width and exact zoom bounds through selection, clearing, panel tabs, divider changes and docking. The synthetic six-file test highlights 4,802 actions in a 9,665-span trace, follows the final result in the virtual list, and selects all matches without mounting the full table. Narrow and desktop previews used synthetic data only.
+
 ## Final clarity review
 
 The Thread page previously reset to All agents after every timeline jump. The current workspace now holds a transient filter and virtual-scroll bookmark, discarded on a scope change. Expanded content unmounts when switching away. The synthetic Chrome test follows a command after scrolling 4,000 px through filtered agent results. Context and reasoning entries show duration only for recorded positive intervals.

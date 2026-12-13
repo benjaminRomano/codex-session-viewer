@@ -20,9 +20,16 @@ Treat shared rollouts as sensitive. A file can include prompts, paths, code and 
   layers and later spans reuse the first available space. Failed spans carry a red × and retain recorded error output.
 - **Communication.** Orange links connect dispatches and messages to their receiving
   agents. Show all links or just those connected to your selection.
-- **Thread** opens a full-page chronological feed for the entire scope. Filter by
+- **Split** keeps Thread beside the timeline, or below it in a narrow window.
+  Select a span to follow its entry. Choose an entry to focus its span at the
+  current zoom. **Thread** opens the full-page chronological feed. Filter by
   agent or activity, search previews, expand full contents, or select an entry
   to center it on the timeline without changing zoom.
+- **Find** highlights matching actions. Search by operation, track or command,
+  choose an exact action name, or narrow the results by agent and failures.
+  **Only matches** hides unrelated spans while preserving the time scale.
+  **Select matches** sends the result set to Selection for inspection, messages
+  or a summary. The Thread filters remain independent for context.
 - **Latency.** Select multiple spans, measure an interval, compare operation
   statistics, or follow the critical path through child-agent completion joins.
   Review observed and unattributed time beside the path. Click a segment to
@@ -101,9 +108,16 @@ Use **Session info** in the sidebar to copy a session ID and inspect parser warn
 problem; see the [regression workflow](docs/contributing.md#session-bug-reports-and-regressions).
 
 Select a thread to replace the session list with its agent tree and turn controls.
-**All sessions** closes the trace and returns to the list. Collapse the sidebar or
-resize/collapse the bottom dock for more timeline space. Descendants load
-independently and automatically, including files in the archive.
+Click the agent count to fold the tree while keeping the turns available.
+The menu in the top left hides the whole sidebar. **All sessions** returns to
+the list. Descendants load automatically, including files in the archive.
+
+Use the layout button at the end of the panel tabs to dock on the right or
+below the timeline. Drag the divider or focus it and use the arrow keys.
+The right column stays reserved across selections and tab changes. Closing
+it restores the full-width trace and a collapsed bottom panel. The browser
+remembers the dock position, side width, and tree visibility. Narrow windows
+temporarily stack the panel below the timeline.
 
 See [synthetic snapshots](docs/trace-snapshots.md) for the small, committed
 three-agent parser regression and how to review an intentional diff.
@@ -123,20 +137,21 @@ completion link. The automated contract uses the same generator.
 
 ## Timeline controls
 
-| Input         | Action                                                                           |
-| ------------- | -------------------------------------------------------------------------------- |
-| W / S         | Zoom in / out                                                                    |
-| A / D         | Pan left / right                                                                 |
-| Ctrl + wheel  | Zoom at the pointer                                                              |
-| Shift + drag  | Pan                                                                              |
-| Drag          | Select spans across tracks                                                       |
-| Shift + click | Add or remove a span                                                             |
-| F             | Center selected spans at 80% width; fit the current scope if nothing is selected |
-| C             | Toggle the critical path                                                         |
-| M             | Measure the selection or drag a measurement                                      |
-| >             | Toggle all communication links                                                   |
-| <             | Toggle links connected to selected spans                                         |
-| [ / ]         | Follow incoming / outgoing links                                                 |
+| Input         | Action                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------ |
+| /             | Find actions. Enter advances and Shift + Enter goes back. Escape in Find clears the search |
+| W / S         | Zoom in / out                                                                              |
+| A / D         | Pan left / right                                                                           |
+| Ctrl + wheel  | Zoom at the pointer                                                                        |
+| Shift + drag  | Pan                                                                                        |
+| Drag          | Select spans across tracks                                                                 |
+| Shift + click | Add or remove a span                                                                       |
+| F             | Center selected spans at 80% width; fit the current scope if nothing is selected           |
+| C             | Toggle the critical path                                                                   |
+| M             | Measure the selection or drag a measurement                                                |
+| >             | Toggle all communication links                                                             |
+| <             | Toggle links connected to selected spans                                                   |
+| [ / ]         | Follow incoming / outgoing links                                                           |
 
 Selected-span links are enabled initially. All links take precedence when enabled;
 turn them off to return to selected-only mode if selected-span links remain enabled,

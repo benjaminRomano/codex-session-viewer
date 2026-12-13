@@ -2,7 +2,7 @@ import { TRACK_LABELS, TRACKS, type ParsedSession, type Span, type TimeRange } f
 import { partitionLanes, firstVisibleSpan } from './perfetto';
 
 export const groupHeight = 22,
-  laneHeight = 22,
+  laneHeight = 20,
   labelWidth = 150;
 export const failureRadius = 6;
 
@@ -44,18 +44,17 @@ export function scene(sessions: ParsedSession[], folded: Set<string>) {
     height += groupHeight;
     if (folded.has(agent)) continue;
     const buckets = new Map<string, Span[]>();
-    const cells = new Set(spans.filter((s) => s.track === 'code').map((s) => s.id));
+    // Preserve Rust's cell match when the action filter hides its wrapper.
     for (const span of spans) {
-      const lane =
-        span.cellWindow && cells.has(span.cellWindow)
-          ? 'code'
-          : ['assistant', 'final', 'commentary'].includes(span.track)
-            ? 'messages'
-            : span.track === 'skills'
-              ? 'shell'
-              : span.track === 'files' || span.track === 'web' || span.track === 'approval'
-                ? 'tools'
-                : span.track;
+      const lane = span.cellWindow
+        ? 'code'
+        : ['assistant', 'final', 'commentary'].includes(span.track)
+          ? 'messages'
+          : span.track === 'skills'
+            ? 'shell'
+            : span.track === 'files' || span.track === 'web' || span.track === 'approval'
+              ? 'tools'
+              : span.track;
       const list = buckets.get(lane);
       if (list) list.push(span);
       else buckets.set(lane, [span]);

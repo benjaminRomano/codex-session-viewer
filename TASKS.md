@@ -27,4 +27,8 @@
 - [x] Keep dense multi-selections legible with the selected operation color and visible failure marks.
 - [x] Preserve Thread reading position and filters, expose observed context durations, make narrow layouts usable and align failure hit targets with their markers.
 - [x] Page large code-cell action lists and distinguish time in a turn from an operation’s full duration.
-- [ ] Verify the next main deployment in Chrome, including segment navigation and statistics selection.
+- [x] Verified [e1d6a32 on main](https://github.com/benjaminRomano/codex-session-viewer/actions/runs/49032206622) in Chrome, including segment navigation and statistics selection.
+- [x] Keep the timeline compact, retain sidebar navigation and make the agent tree independently collapsible.
+- [x] Reserve a resizable right column or dock below the timeline. Support a linked Thread beside the trace and keep full-page Thread.
+- [x] Highlight, step through, isolate and select matches by action, command, agent and failure status.
+- [ ] Verify the dock and Find release through main CI and a live synthetic Chrome run.

@@ -1,6 +1,15 @@
 import { formatDuration, sliceColor, type CriticalSegmentRange } from './perfetto';
-import { failureCenter, failureRadius, labelWidth as left, type scene, visit } from './scene';
+import {
+  failureCenter,
+  failureRadius,
+  labelWidth as left,
+  laneHeight,
+  type scene,
+  visit,
+} from './scene';
 import type { Flow, Span, TimeRange } from '../types';
+
+export const minMatchWidth = 3;
 
 function surface(el: HTMLCanvasElement, width: number, height: number) {
   const d = devicePixelRatio || 1;
@@ -42,9 +51,10 @@ export function paint(
   highlight: string | undefined,
   links: Flow[],
   path: CriticalSegmentRange[],
-
   folded: Set<string>,
   measure?: TimeRange | null,
+  matches?: ReadonlySet<string>,
+  hoveredId?: string,
 ) {
   const [ruler, canvas] = els,
     plot = width - left;
@@ -75,6 +85,10 @@ export function paint(
     r.fillRect(px, 16, 1, 11);
     r.fillText(i ? formatDuration(i * step) : '0 s', px + 5, 12);
   }
+  // Only keep references for the current visible lane. Paint matches and focus
+  // last so a later 2px slice cannot hide a subpixel search result.
+  const hits: Span[] = [];
+  const focus: Span[] = [];
   for (const row of rows) {
     const y = Math.round(row.y - top),
       mid = y + row.height / 2;
@@ -101,36 +115,49 @@ export function paint(
     c.rect(left, y, plot, row.height);
     c.clip();
     const failures: number[] = [];
-    visit(row, view, (span: Span) => {
+    const draw = (span: Span, dim: boolean, matched: boolean) => {
       const on = selected.has(span.id) || highlight === span.id;
-      const color = sliceColor(span.name);
+      const color = dim ? undefined : sliceColor(span.name);
       const start = x(span.startTime),
         end = x(span.endTime);
       // In a dense multi-selection expanded outlines would cover nearby slices.
       // Keep each short interval at its ordinary width with Perfetto's selected hue.
       const outline = on && (selected.size <= 1 || highlight === span.id || end - start >= 12);
-      const w = Math.max(outline ? 12 : 2, end - start),
+      const w = Math.max(outline ? 12 : matched ? minMatchWidth : 2, end - start),
         l = start - (w - (end - start)) / 2;
-      c.fillStyle = on ? color.variant : span.track === 'gap' ? '#e3e9ee' : color.base;
+      // Opaque neutrals avoid accumulating opacity in dense runs of nonmatches.
+      if (!color) c.fillStyle = span.track === 'gap' ? '#f3f6f8' : '#e1e7ee';
+      else if (on || matched) c.fillStyle = color.variant;
+      else c.fillStyle = span.track === 'gap' ? '#e3e9ee' : color.base;
       c.fillRect(l, y + 2, w, row.height - 4);
       if (outline) {
         c.strokeStyle = '#101722';
         c.lineWidth = 2;
         c.strokeRect(l - 1, y + 1, w + 2, row.height - 2);
       }
-      c.fillStyle = on ? color.textVariant : span.track === 'gap' ? '#53687b' : color.text;
       const tx = Math.max(l, left) + 4;
       const marker = failureCenter(span.status, start, end);
       if (marker !== undefined) failures.push(marker);
       const available =
         Math.min(width, marker === undefined ? l + w : marker - failureRadius) - tx - 3;
       if (available > 26 && span.track !== 'gap') {
+        c.fillStyle = !color ? '#5d6c7c' : on || matched ? color.textVariant : color.text;
         const name =
           (span.track === 'shell' || span.track === 'skills' ? span.code?.slice(0, 120) : null) ||
           span.name.replace(/^(functions|collaboration)\./, '');
         label(c, name, tx, mid, available);
       }
+    };
+    visit(row, view, (span) => {
+      if (!matches) draw(span, false, false);
+      else if (selected.has(span.id) || highlight === span.id || hoveredId === span.id)
+        focus.push(span);
+      else if (matches.has(span.id)) hits.push(span);
+      else draw(span, true, false);
     });
+    for (const span of hits) draw(span, false, true);
+    for (const span of focus) draw(span, false, !!matches?.has(span.id));
+    hits.length = focus.length = 0;
     // Draw after ordinary slices so subpixel neighbors cannot cover the cross.
     for (const cx of failures) {
       c.fillStyle = '#cf2029';
@@ -193,7 +220,7 @@ export function paint(
     if (seg.start > view.end) break;
     const point = layout.index.get(seg.spanId);
     if (!point) continue;
-    const y = point.y - top + 8;
+    const y = point.y - top + laneHeight / 2 - 3;
     // Preserve horizontal coverage. Suppress dense vertical connectors that
     // would otherwise turn parallel work into a solid rectangle at low zoom.
     const px = x(seg.start),

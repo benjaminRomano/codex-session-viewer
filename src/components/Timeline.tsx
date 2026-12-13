@@ -29,7 +29,7 @@ import {
   laneHeight,
   labelWidth as left,
 } from '../lib/scene';
-import { paint } from '../lib/paint';
+import { minMatchWidth, paint } from '../lib/paint';
 import './timeline.css';
 
 interface Props {
@@ -45,6 +45,7 @@ interface Props {
   onInspectSession: (id: string) => void;
   onToggleCritical: () => void;
   highlightedId?: string;
+  matches?: ReadonlySet<string>;
   focusRequest?: { spanId: string; interval?: TimeRange };
   selectedSegment?: TimeRange;
 }
@@ -100,6 +101,7 @@ export function Timeline(p: Props) {
   );
   const current = layout.index.get(selectedIds.at(-1) ?? '')?.span;
   const duration = view.end - view.start;
+  const hoveredId = p.matches ? tip?.span.id : undefined;
   const time = (x: number, r = view) =>
     r.start + Math.max(0, Math.min(1, (x - left) / plot)) * (r.end - r.start);
   useLayoutEffect(() => {
@@ -129,9 +131,10 @@ export function Timeline(p: Props) {
         p.highlightedId,
         links,
         path,
-
         folded,
         p.measurement,
+        p.matches,
+        hoveredId,
       );
   }, [
     layout,
@@ -144,9 +147,10 @@ export function Timeline(p: Props) {
     p.highlightedId,
     links,
     path,
-
     folded,
     p.measurement,
+    p.matches,
+    hoveredId,
   ]);
   useEffect(() => {
     const el = panel.current!;
@@ -198,7 +202,7 @@ export function Timeline(p: Props) {
       if (folded.size) {
         const next = new Set(folded);
         for (const s of sessions) {
-          if (next.has(s.metadata.id) && s.spans.some((span) => ids.has(span.id)))
+          if (next.has(s.metadata.id) && s.spans.some((span) => span.id === id || ids.has(span.id)))
             next.delete(s.metadata.id);
         }
         if (next.size !== folded.size) {
@@ -296,6 +300,7 @@ export function Timeline(p: Props) {
       slop = failureRadius / pixelsPerMs,
       dy = y - (Math.round(row.y - top) + row.height / 2);
     let markerHit: Span | undefined;
+    let matchHit: Span | undefined;
     visit(
       row,
       { start: Math.max(view.start, t - slop), end: Math.min(view.end, t + slop) },
@@ -308,13 +313,19 @@ export function Timeline(p: Props) {
         );
         if (dx !== undefined && dx * dx + dy * dy <= failureRadius * failureRadius) markerHit = s;
         const distance = Math.max(0, s.startTime - t, t - s.endTime);
+        // A narrow match paints over unrelated adjacent slices.
+        if (
+          p.matches?.has(s.id) &&
+          Math.abs(((s.startTime + s.endTime) / 2 - t) * pixelsPerMs) <= minMatchWidth / 2
+        )
+          matchHit = s;
         if (distance < best && distance * pixelsPerMs <= 5) {
           found = s;
           best = distance;
         }
       },
     );
-    return markerHit ?? found;
+    return markerHit ?? matchHit ?? found;
   }
   function down(e: PointerEvent<HTMLCanvasElement>) {
     if (e.button > 1) return;
@@ -432,6 +443,7 @@ export function Timeline(p: Props) {
             data-show-selected-flows={showSelected}
             data-enabled-flow-count={links.length}
             data-highlighted-id={p.highlightedId}
+            data-match-count={p.matches?.size}
             data-span-count={layout.index.size}
             data-visible-rows={layout.visible(top, top + height).length}
             data-label-width={left}

@@ -419,7 +419,11 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
   const canvas = page.getByTestId('timeline-canvas');
   expect(Number(await canvas.getAttribute('data-span-count'))).toBeGreaterThan(3000);
   expect(Number(await canvas.getAttribute('data-logical-track-count'))).toBeLessThan(50);
-  expect(Number(await canvas.getAttribute('data-visible-rows'))).toBeLessThan(42);
+  const maxVisible =
+    Math.ceil(
+      (await canvas.boundingBox())!.height / Number(await canvas.getAttribute('data-lane-height')),
+    ) + 2;
+  expect(Number(await canvas.getAttribute('data-visible-rows'))).toBeLessThanOrEqual(maxVisible);
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -445,7 +449,7 @@ test('thousands of overlapping slices use a viewport-sized canvas and survive re
   await expect
     .poll(() => page.locator('.timeline-viewport').evaluate((element) => element.scrollTop))
     .toBe(20000);
-  expect(Number(await canvas.getAttribute('data-visible-rows'))).toBeLessThan(42);
+  expect(Number(await canvas.getAttribute('data-visible-rows'))).toBeLessThanOrEqual(maxVisible);
   await page.setViewportSize({ width: 1080, height: 760 });
   await expect
     .poll(async () => (await canvas.boundingBox())?.width ?? 0)

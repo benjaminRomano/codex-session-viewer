@@ -54,6 +54,11 @@ it('keeps four message phases on one logical row and packs cells and actions int
   for (const row of code)
     for (let i = 1; i < row.items.length; i++)
       expect(row.items[i].startTime).toBeGreaterThanOrEqual(row.items[i - 1].endTime);
+  const filtered = scene(
+    [{ ...trace, spans: trace.spans.filter((s) => s.id === 'build') }],
+    new Set(),
+  );
+  expect(filtered.rows.map((r) => r.label)).toEqual(['Main agent', 'Code mode']);
   expect(layout.index.size).toBe(trace.spans.length);
   expect(layout.tracks).toBe(3);
 });

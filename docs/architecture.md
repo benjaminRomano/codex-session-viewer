@@ -76,6 +76,8 @@ Each agent has one group. Code cells sit above commands and tool calls. Shell sk
 
 `Workspace` scopes the timeline, virtual tables and per-agent Thread view. `scene.ts` indexes lanes and `paint.ts` draws only the visible viewport. The analysis worker receives the complete loaded cohort after graph loading settles. Selection messages use Rust log references. Summary runs the Rust analysis on only selected spans. Area selection skips unattributed time, which remains individually inspectable.
 
+The optional Find bar builds an in-memory label index only while open. It matches Rust operation names, track labels, recorded command previews, agent IDs and statuses. Highlighting changes the paint pass without repartitioning lanes. Only matches projects a reduced set of slices and complete links into the scene with the original clock bounds. Rust still supplies whole-scope statistics and path segments. Select matches uses the same Rust subset analysis as a manual selection. The conversation remains in context and has separate filters.
+
 ## Trace interpretation
 
 Explicit lifecycle timestamps take precedence. The Rust engine reconstructs remaining operation boundaries from the best available event order. Internal provenance flags stay available for tests and future engine work; the interface presents the resulting timeline without “inferred” labels, per the user's explicit instruction.
@@ -98,7 +100,7 @@ Rust's workspace lint policy forbids unsafe code, denies unused must-use results
 
 ## Session Log and live builds
 
-Rust emits ordered `logEntries` referring to normalized spans; React does not reinterpret JSONL records. The Thread page and selected Messages view render a continuous, measured virtual list of messages and call/result entries using TanStack Virtual. It mounts the visible range plus a small overscan and at most two retained rows for expanded-content state and height correction. Full contents use the existing Rust detail parser; only very large individual payloads have content pages. Activating a Thread entry returns to the timeline at the current zoom and scope. The agent and preview filters only affect the feed. `F` explicitly zooms to the selection. Selected-span links and all links have independent `<` and `>` shortcuts; selected links are visible by default.
+Rust emits ordered `logEntries` referring to normalized spans; React does not reinterpret JSONL records. The Thread page and selected Messages view render a continuous, measured virtual list of messages and call/result entries using TanStack Virtual. It mounts the visible range plus a small overscan and at most two retained rows for expanded-content state and height correction. Full contents use the existing Rust detail parser; only very large individual payloads have content pages. Activating a full-page Thread entry returns to the timeline at the current zoom and scope. Split keeps the virtual feed in the dock. Selecting a span follows its first entry unless a corresponding call or result is already readable. The bottom and right placements share one mounted timeline, one selection and a single scope. The agent and preview filters only affect the feed. `F` explicitly zooms to the selection. Selected-span links and all links have independent `<` and `>` shortcuts; selected links are visible by default.
 
 The virtualizer owns the log's sizer height and row transforms through direct DOM
 updates; React owns the mounted rows and their contents. Deferred measurements

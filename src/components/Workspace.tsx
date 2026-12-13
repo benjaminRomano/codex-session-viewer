@@ -4,10 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   LoaderCircle,
-  X,
-  ChartNoAxesColumn,
-  Route,
-  Scan,
+  Columns2,
+  Search,
   ChevronDown,
   ChevronUp,
   ArrowDown,
@@ -15,6 +13,8 @@ import {
 } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { sliceColor } from '../lib/perfetto';
+import { InspectorDock, useInspectorDock } from './InspectorDock';
+import { ActionSearch, useActionSearch } from './ActionSearch';
 import { Timeline } from './Timeline';
 import { SessionLog, type ThreadBookmark } from './SessionLog';
 import { SpanDetails, type LoadDetail } from './SpanDetails';
@@ -34,11 +34,6 @@ interface Props {
   load: LoadDetail;
   inspect: (id: string) => void;
 }
-
-type Tab = 'Selection' | 'Critical path' | 'Statistics';
-const tabs: Tab[] = ['Selection', 'Critical path', 'Statistics'];
-const icons = { Selection: Scan, 'Critical path': Route, Statistics: ChartNoAxesColumn };
-const constrain = (height: number) => Math.max(100, Math.min(innerHeight - 180, height));
 
 function Table({
   columns,
@@ -225,9 +220,14 @@ export function Workspace({
   const [ids, select] = useState<string[]>(
     () => initialSelection?.filter((id) => lookup.has(id)) ?? (turnSlice ? [turnSlice.id] : []),
   );
-  const [tab, open] = useState<Tab>('Selection');
-  const [height, resize] = useState(() => constrain(280)),
-    [collapsed, collapse] = useState(!ids.length);
+  const dock = useInspectorDock(!!ids.length);
+  const { tab } = dock;
+  const split = !thread && tab === 'Thread' && !dock.collapsed;
+  const search = useActionSearch(visible, flows, thread);
+  const shownIds = useMemo(() => {
+    const only = search.only;
+    return only ? ids.filter((id) => only.has(id)) : ids;
+  }, [ids, search.only]);
   const [critical, overlay] = useState(false);
   const [measure, measureRange] = useState<TimeRange | null>(null);
   const [highlight, hover] = useState<string>();
@@ -264,8 +264,11 @@ export function Workspace({
     [critical, path],
   );
   const byAgent = useMemo(() => new Map(sessions.map((s) => [s.metadata.id, s])), [sessions]);
-  const drag = useRef<number>(0);
+  function reveal(s: Span) {
+    if (search.only && !search.only.has(s.id)) search.update({ only: false });
+  }
   function inspectSelected(s: Span) {
+    reveal(s);
     detail(s.id);
     jump({ spanId: s.id });
   }
@@ -277,6 +280,7 @@ export function Workspace({
   function showSegment(index: number) {
     const cut = path.segments[index];
     if (!cut) return;
+    reveal(cut.span);
     chooseSegment(index);
     select([cut.span.id]);
     detail(cut.span.id);
@@ -300,18 +304,19 @@ export function Workspace({
     const matches = visible.flatMap((s) =>
       s.spans.filter((op) => op.track === track && op.name === name),
     );
+    selectMatches(matches, true);
+  }
+  function selectMatches(matches: Span[], all: boolean) {
     if (!matches.length) return;
     select(matches.map((s) => s.id));
-    const first = matches.reduce((a, b) => (a.startTime <= b.startTime ? a : b));
-    detail(first.id);
-    jump({ spanId: first.id });
-    compare('Spans');
-    activate('Selection');
+    inspectSelected(matches.reduce((a, b) => (a.startTime <= b.startTime ? a : b)));
+    if (all) compare('Spans');
+    if (all || !split) activate('Selection');
   }
-  function activate(next: Tab) {
-    open(next);
+  function activate(next: typeof tab) {
+    dock.activate(next);
     hover(undefined);
-    collapse(false);
+    if (next === 'Critical path' || next === 'Statistics') search.update({ only: false });
     if (next === 'Critical path') {
       overlay(true);
       if (tab !== next) chooseSegment(-1);
@@ -376,11 +381,31 @@ export function Workspace({
       <div className="trace-heading">
         <div className="breadcrumbs">
           <div className="segmented">
-            {['Timeline', 'Thread'].map((t, i) => (
-              <button key={t} aria-pressed={thread === !!i} onClick={() => showThread(!!i)}>
-                {t}
-              </button>
-            ))}
+            <button
+              aria-pressed={!thread && !split}
+              onClick={() => {
+                showThread(false);
+                if (tab === 'Thread' && !dock.collapsed) activate('Selection');
+              }}
+            >
+              Timeline
+            </button>
+            <button
+              aria-pressed={split}
+              title="Show Thread alongside the timeline"
+              aria-label="Split view"
+              onClick={() => {
+                showThread(false);
+                dock.activate('Thread', true);
+                hover(undefined);
+              }}
+            >
+              <Columns2 size={13} />
+              Split
+            </button>
+            <button aria-pressed={thread} onClick={() => showThread(true)}>
+              Thread
+            </button>
           </div>
           {id !== root && (
             <button
@@ -398,10 +423,20 @@ export function Workspace({
         </div>
         <div className="trace-info">
           {loading && <LoaderCircle className="spin" size={13} />}
+          {search.only && !thread ? search.trace.sessions.length + ' / ' : ''}
           {visible.length} agent{visible.length === 1 ? '' : 's'}
           {missing > 0 && <span className="missing">{missing} missing</span>}
           {!thread && (
             <>
+              <button
+                aria-pressed={search.open}
+                title="Find and filter actions (/)"
+                aria-label="Find and filter actions"
+                onClick={() => (search.open ? search.close() : search.show(true))}
+              >
+                <Search size={12} />
+                Find
+              </button>
               <span id="flow-controls" />
               <button
                 className={critical ? 'active' : ''}
@@ -416,6 +451,14 @@ export function Workspace({
           )}
         </div>
       </div>
+      {!thread && search.open && (
+        <ActionSearch
+          search={search}
+          sessions={visible}
+          selected={ids.length === 1 ? ids[0] : undefined}
+          onSelect={selectMatches}
+        />
+      )}
       {thread ? (
         <div className="thread-view">
           <SessionLog
@@ -432,296 +475,260 @@ export function Workspace({
           />
         </div>
       ) : null}
-      <Timeline
-        sessions={visible}
-        range={range}
+      <div
+        ref={dock.container}
+        className={'trace-area' + (dock.side ? ' dock-right' : '')}
         hidden={thread}
-        flows={flows}
-        criticalSegments={segments}
-        selectedIds={ids}
-        onSelectionChange={(next, focusId) => {
-          if (focusId) jump({ spanId: focusId });
-          select(next);
-          detail('');
-          activate('Selection');
-          collapse(!next.length);
-        }}
-        onToggleCritical={() => (critical ? overlay(false) : activate('Critical path'))}
-        highlightedId={highlight}
-        focusRequest={request}
-        selectedSegment={onPath}
-        measurement={measure}
-        onMeasureChange={measureRange}
-        onInspectSession={inspect}
-      />
-      {!thread && (
-        <section
-          className={'details-panel' + (collapsed ? ' collapsed' : '')}
-          style={{ height: collapsed ? 37 : height }}
-        >
-          <div
-            className="dock-resize"
-            role="separator"
-            aria-label="Resize details panel"
-            tabIndex={0}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              drag.current = e.clientY + (collapsed ? 280 : height);
-              collapse(false);
-            }}
-            onPointerMove={(e) => {
-              if (e.currentTarget.hasPointerCapture(e.pointerId))
-                resize(constrain(drag.current - e.clientY));
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                e.preventDefault();
-                collapse(false);
-                resize(constrain((collapsed ? 280 : height) + (e.key === 'ArrowUp' ? 20 : -20)));
-              }
-            }}
-          />
-          <div className="details-tabs">
-            {tabs.map((t) => {
-              const Icon = icons[t];
-              return (
-                <button key={t} className={tab === t ? 'active' : ''} onClick={() => activate(t)}>
-                  <Icon size={15} />
-                  {t}
-                  {t === 'Selection' && ids.length ? ' (' + ids.length + ')' : ''}
-                </button>
-              );
-            })}
-            {measure && (
-              <span className="measurement">
-                Measurement {duration(measure.end - measure.start)}
-                <button
-                  aria-label="Clear measurement"
-                  className="icon-button"
-                  onClick={() => measureRange(null)}
-                >
-                  <X size={13} />
-                </button>
-              </span>
+      >
+        <Timeline
+          sessions={search.trace.sessions}
+          range={range}
+          hidden={thread}
+          flows={search.trace.flows}
+          matches={search.matches?.ids}
+          criticalSegments={segments}
+          selectedIds={shownIds}
+          onSelectionChange={(next, focusId) => {
+            if (focusId) jump({ spanId: focusId });
+            select(next);
+            detail('');
+            if (!split) {
+              if (next.length || dock.side) activate('Selection');
+              else dock.clear();
+            }
+          }}
+          onToggleCritical={() => (critical ? overlay(false) : activate('Critical path'))}
+          highlightedId={highlight}
+          focusRequest={request}
+          selectedSegment={onPath && shownIds.length ? onPath : undefined}
+          measurement={measure}
+          onMeasureChange={measureRange}
+          onInspectSession={inspect}
+        />
+        {!thread && (
+          <InspectorDock
+            dock={dock}
+            count={ids.length}
+            onTab={activate}
+            measure={measure}
+            onClear={() => measureRange(null)}
+          >
+            {tab === 'Thread' && (
+              <SessionLog
+                scopeKey={id + ':' + turn?.id}
+                fullPage
+                bookmark={bookmark.current}
+                sessions={visible}
+                selectedId={item?.id}
+                load={load}
+                onHover={(v) => hover(v ?? undefined)}
+                onFocus={(s) => {
+                  select([s.id]);
+                  inspectSelected(s);
+                }}
+              />
             )}
-            <button
-              className="dock-toggle"
-              aria-label={collapsed ? 'Expand details panel' : 'Collapse details panel'}
-              onClick={() => collapse(!collapsed)}
-            >
-              {collapsed ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-            </button>
-          </div>
-          {!collapsed && (
-            <div className="details-content">
-              {tab === 'Selection' &&
-                (selected.length > 1 ? (
-                  <div className="selection-group">
-                    <div className="selection-summary">
-                      <div className="segmented">
-                        {(['Spans', 'Messages', 'Summary'] as const).map((t) => (
-                          <button
-                            key={t}
-                            aria-pressed={comparison === t}
-                            onClick={() => compare(t)}
-                          >
-                            {t}
-                          </button>
-                        ))}
-                      </div>
-                      <span>
-                        {subset.length} agent{subset.length === 1 ? '' : 's'} ·{' '}
-                        {duration(
-                          inScope(
-                            ordered[0].startTime,
-                            ordered.reduce((v, s) => Math.max(v, s.endTime), ordered[0].endTime),
-                          ),
-                        )}{' '}
-                        elapsed
-                      </span>
-                    </div>
-                    {comparison === 'Messages' ? (
-                      <SessionLog
-                        sessions={subset}
-                        load={load}
-                        onHover={(v) => hover(v ?? undefined)}
-                        onFocus={(s) => {
-                          inspectSelected(s);
-                          compare('Spans');
-                        }}
-                      />
-                    ) : comparison === 'Summary' ? (
-                      <Summary sessions={subset} root={id} range={range} />
-                    ) : (
-                      <div className="selection-layout">
-                        <Table
-                          variant="spans"
-                          activeIndex={ordered.indexOf(item)}
-                          count={selected.length}
-                          columns={['Operation', 'Agent', turn ? 'In turn' : 'Duration']}
-                          row={(i) => {
-                            const s = ordered[i];
-                            const agent = byAgent.get(s.sessionId)?.metadata;
-                            return (
-                              <tr
-                                key={s.id}
-                                className={item === s ? 'selected' : ''}
-                                tabIndex={0}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    inspectSelected(s);
-                                  }
-                                }}
-                                onMouseEnter={() => hover(s.id)}
-                                onMouseLeave={() => hover(undefined)}
-                                onClick={() => {
-                                  inspectSelected(s);
-                                }}
-                              >
-                                <td title={TRACK_LABELS[s.track]}>
-                                  <Dot name={s.name} track={s.track} />
-                                  {['failed', 'error'].includes(s.status) && (
-                                    <b className="failed-op">×</b>
-                                  )}
-                                  {s.language === 'bash' && s.code
-                                    ? s.code.slice(0, 100)
-                                    : s.name.replace(/^(functions|collaboration)[.]/, '')}
-                                </td>
-                                <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
-                                <td>{duration(inScope(s.startTime, s.endTime))}</td>
-                              </tr>
-                            );
-                          }}
-                        />
-                        {details}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  details || (
-                    <div className="selection-empty">
-                      Select a slice or drag across tracks to compare durations.
-                    </div>
-                  )
-                ))}
-              {tab === 'Critical path' && (
-                <div className="critical-panel">
-                  <div className="analysis-note">
-                    <strong>{duration(path.total)}</strong>
-                    <span>Reconstructed path · {path.segments.length} segments</span>
-                    <div className="coverage">
-                      <i
-                        style={{
-                          width: (path.total ? (path.observed / path.total) * 100 : 0) + '%',
-                        }}
-                      />
+            {tab === 'Selection' &&
+              (selected.length > 1 ? (
+                <div className="selection-group">
+                  <div className="selection-summary">
+                    <div className="segmented">
+                      {(['Spans', 'Messages', 'Summary'] as const).map((t) => (
+                        <button key={t} aria-pressed={comparison === t} onClick={() => compare(t)}>
+                          {t}
+                        </button>
+                      ))}
                     </div>
                     <span>
-                      <i className="measured-key" />
-                      {duration(path.observed)} observed
-                    </span>
-                    <span>
-                      <i className="gap-key" />
-                      {duration(path.inferred)} unattributed
+                      {subset.length} agent{subset.length === 1 ? '' : 's'} ·{' '}
+                      {duration(
+                        inScope(
+                          ordered[0].startTime,
+                          ordered.reduce((v, s) => Math.max(v, s.endTime), ordered[0].endTime),
+                        ),
+                      )}{' '}
+                      elapsed
                     </span>
                   </div>
-                  <div className="critical-content">
-                    <Table
-                      variant="path"
-                      activeIndex={segment}
-                      count={path.segments.length}
-                      columns={['Start', 'Operation', 'Agent', 'Duration']}
-                      row={(i) => {
-                        const cut = path.segments[i],
-                          s = lookup.get(cut.span.id) ?? cut.span;
-                        const agent = byAgent.get(s.sessionId)?.metadata;
-                        const show = () => showSegment(i);
-                        return (
-                          <tr
-                            key={i}
-                            tabIndex={0}
-                            className={i === segment ? 'selected' : ''}
-                            onClick={show}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') show();
-                            }}
-                          >
-                            <td title={'Segment ' + (i + 1)}>
-                              {duration(cut.start - range.start)}
-                            </td>
-                            <td title={s.name}>
-                              <Dot name={s.name} track={s.track} />
-                              {['error', 'failed'].includes(s.status) && (
-                                <b className="failed-op" aria-label="Failed">
-                                  ×
-                                </b>
-                              )}
-                              {s.cellWindow && s.language === 'bash' && s.code
-                                ? s.code.slice(0, 100)
-                                : s.name}
-                            </td>
-                            <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
-                            <td>{duration(cut.duration)}</td>
-                          </tr>
-                        );
+                  {comparison === 'Messages' ? (
+                    <SessionLog
+                      sessions={subset}
+                      load={load}
+                      onHover={(v) => hover(v ?? undefined)}
+                      onFocus={(s) => {
+                        inspectSelected(s);
+                        compare('Spans');
                       }}
                     />
-                    {onPath && details ? (
-                      <div className="path-inspect">
-                        <div className="segment-nav">
-                          <button className="back-contributions" onClick={() => chooseSegment(-1)}>
-                            <ArrowLeft size={12} /> Path breakdown
-                          </button>
-                          <span>{duration(onPath.duration)} on path</span>
-                          <button
-                            aria-label="Previous segment"
-                            disabled={segment === 0}
-                            onClick={() => showSegment(segment - 1)}
-                          >
-                            <ChevronLeft size={14} />
-                          </button>
-                          <button
-                            aria-label="Next segment"
-                            disabled={segment === path.segments.length - 1}
-                            onClick={() => showSegment(segment + 1)}
-                          >
-                            <ChevronRight size={14} />
-                          </button>
-                        </div>
-                        {details}
-                      </div>
-                    ) : (
-                      <div className="breakdown">
-                        <strong>Time on path{path.statistics.length > 12 && ' · top 12'}</strong>
-                        {path.statistics.slice(0, 12).map((stat) => (
-                          <button
-                            key={stat.track + ':' + stat.name}
-                            title={
-                              'Jump to longest contribution · ' +
-                              TRACK_LABELS[stat.track as keyof typeof TRACK_LABELS]
-                            }
-                            onClick={() => longestContribution(stat.track, stat.name)}
-                          >
-                            <span title={stat.name}>{stat.name}</span>
-                            <Bar
-                              track={stat.track}
-                              name={stat.name}
-                              total={stat.total}
-                              scale={path.total}
-                            />
-                            <span>{duration(stat.total)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  ) : comparison === 'Summary' ? (
+                    <Summary sessions={subset} root={id} range={range} />
+                  ) : (
+                    <div className="selection-layout">
+                      <Table
+                        variant="spans"
+                        activeIndex={ordered.indexOf(item)}
+                        count={selected.length}
+                        columns={['Operation', 'Agent', turn ? 'In turn' : 'Duration']}
+                        row={(i) => {
+                          const s = ordered[i];
+                          const agent = byAgent.get(s.sessionId)?.metadata;
+                          return (
+                            <tr
+                              key={s.id}
+                              className={item === s ? 'selected' : ''}
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  inspectSelected(s);
+                                }
+                              }}
+                              onMouseEnter={() => hover(s.id)}
+                              onMouseLeave={() => hover(undefined)}
+                              onClick={() => {
+                                inspectSelected(s);
+                              }}
+                            >
+                              <td title={TRACK_LABELS[s.track]}>
+                                <Dot name={s.name} track={s.track} />
+                                {['failed', 'error'].includes(s.status) && (
+                                  <b className="failed-op">×</b>
+                                )}
+                                {s.language === 'bash' && s.code
+                                  ? s.code.slice(0, 100)
+                                  : s.name.replace(/^(functions|collaboration)[.]/, '')}
+                              </td>
+                              <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
+                              <td>{duration(inScope(s.startTime, s.endTime))}</td>
+                            </tr>
+                          );
+                        }}
+                      />
+                      {details}
+                    </div>
+                  )}
                 </div>
-              )}
-              {tab === 'Statistics' && <Stats onSelect={showOperations} statistics={statistics} />}
-            </div>
-          )}
-        </section>
-      )}
+              ) : (
+                details || (
+                  <div className="selection-empty">
+                    Select a slice or drag across tracks to compare durations.
+                  </div>
+                )
+              ))}
+            {tab === 'Critical path' && (
+              <div className="critical-panel">
+                <div className="analysis-note">
+                  <strong>{duration(path.total)}</strong>
+                  <span>Reconstructed path · {path.segments.length} segments</span>
+                  <div className="coverage">
+                    <i
+                      style={{
+                        width: (path.total ? (path.observed / path.total) * 100 : 0) + '%',
+                      }}
+                    />
+                  </div>
+                  <span>
+                    <i className="measured-key" />
+                    {duration(path.observed)} observed
+                  </span>
+                  <span>
+                    <i className="gap-key" />
+                    {duration(path.inferred)} unattributed
+                  </span>
+                </div>
+                <div className="critical-content">
+                  <Table
+                    variant="path"
+                    activeIndex={segment}
+                    count={path.segments.length}
+                    columns={['Start', 'Operation', 'Agent', 'Duration']}
+                    row={(i) => {
+                      const cut = path.segments[i],
+                        s = lookup.get(cut.span.id) ?? cut.span;
+                      const agent = byAgent.get(s.sessionId)?.metadata;
+                      const show = () => showSegment(i);
+                      return (
+                        <tr
+                          key={i}
+                          tabIndex={0}
+                          className={i === segment ? 'selected' : ''}
+                          onClick={show}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') show();
+                          }}
+                        >
+                          <td title={'Segment ' + (i + 1)}>{duration(cut.start - range.start)}</td>
+                          <td title={s.name}>
+                            <Dot name={s.name} track={s.track} />
+                            {['error', 'failed'].includes(s.status) && (
+                              <b className="failed-op" aria-label="Failed">
+                                ×
+                              </b>
+                            )}
+                            {s.cellWindow && s.language === 'bash' && s.code
+                              ? s.code.slice(0, 100)
+                              : s.name}
+                          </td>
+                          <td>{agent?.agentName || agent?.agentPath || 'Main agent'}</td>
+                          <td>{duration(cut.duration)}</td>
+                        </tr>
+                      );
+                    }}
+                  />
+                  {onPath && details ? (
+                    <div className="path-inspect">
+                      <div className="segment-nav">
+                        <button className="back-contributions" onClick={() => chooseSegment(-1)}>
+                          <ArrowLeft size={12} /> Path breakdown
+                        </button>
+                        <span>{duration(onPath.duration)} on path</span>
+                        <button
+                          aria-label="Previous segment"
+                          disabled={segment === 0}
+                          onClick={() => showSegment(segment - 1)}
+                        >
+                          <ChevronLeft size={14} />
+                        </button>
+                        <button
+                          aria-label="Next segment"
+                          disabled={segment === path.segments.length - 1}
+                          onClick={() => showSegment(segment + 1)}
+                        >
+                          <ChevronRight size={14} />
+                        </button>
+                      </div>
+                      {details}
+                    </div>
+                  ) : (
+                    <div className="breakdown">
+                      <strong>Time on path{path.statistics.length > 12 && ' · top 12'}</strong>
+                      {path.statistics.slice(0, 12).map((stat) => (
+                        <button
+                          key={stat.track + ':' + stat.name}
+                          title={
+                            'Jump to longest contribution · ' +
+                            TRACK_LABELS[stat.track as keyof typeof TRACK_LABELS]
+                          }
+                          onClick={() => longestContribution(stat.track, stat.name)}
+                        >
+                          <span title={stat.name}>{stat.name}</span>
+                          <Bar
+                            track={stat.track}
+                            name={stat.name}
+                            total={stat.total}
+                            scale={path.total}
+                          />
+                          <span>{duration(stat.total)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+            {tab === 'Statistics' && <Stats onSelect={showOperations} statistics={statistics} />}
+          </InspectorDock>
+        )}
+      </div>
     </>
   );
 }
@@ -783,6 +790,15 @@ function Stats({
     column: 'Total',
     ascending: false,
   });
+  const duplicates = useMemo(() => {
+    const names = new Set<string>();
+    const repeated = new Set<string>();
+    for (const stat of statistics) {
+      if (names.has(stat.name)) repeated.add(stat.name);
+      names.add(stat.name);
+    }
+    return repeated;
+  }, [statistics]);
   const rows = useMemo(() => {
     const key = metrics[order.column];
     if (key === 'total' && !order.ascending) return statistics;
@@ -817,6 +833,7 @@ function Stats({
       }
       row={(i) => {
         const stat = rows[i];
+        const track = TRACK_LABELS[stat.track as keyof typeof TRACK_LABELS];
         return (
           <tr
             key={stat.track + ':' + stat.name}
@@ -827,11 +844,14 @@ function Stats({
               if (e.key === 'Enter') onSelect?.(stat.track, stat.name);
             }}
           >
-            <td title={stat.name}>
+            <td
+              title={stat.name + ' · ' + track + ' · Average ' + duration(stat.total / stat.count)}
+            >
               <Dot name={stat.name} track={stat.track} />
+              {duplicates.has(stat.name) && <span className="compact-track">{track} · </span>}
               {stat.name}
             </td>
-            <td>{TRACK_LABELS[stat.track as keyof typeof TRACK_LABELS]}</td>
+            <td>{track}</td>
             <td>{stat.count}</td>
             <td>
               <div className="total-metric">

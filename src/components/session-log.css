@@ -374,3 +374,138 @@
     max-width: 15%;
   }
 }
+
+.session-log-entry[aria-current='true'] {
+  box-shadow: inset 3px 0 #276fc4;
+  background-color: #e9f2ff;
+}
+
+/* Keep the dock controls fixed while only its virtualized entries scroll. */
+.details-content:has(> .thread-tools) {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+}
+.details-content > .thread-tools {
+  flex: none;
+  gap: 6px;
+  padding: 6px 8px;
+}
+.details-content > .thread-tools + .session-log {
+  flex: 1;
+  color: #283c51;
+
+  .session-log-navigation,
+  .session-log-source,
+  .session-log-phase,
+  .session-log-duration,
+  .session-log-tool-preview,
+  time {
+    color: #51677b;
+    font-size: 11px;
+    opacity: 1;
+  }
+  .session-log-entry {
+    border-bottom: 1px solid #edf1f5;
+    padding-inline: 5px;
+  }
+  .role-tool {
+    padding-block: 4px;
+  }
+  .session-log-focus {
+    font: 600 12px system-ui;
+    flex-basis: auto;
+  }
+  .role-tool .session-log-focus {
+    flex-basis: 184px;
+    font:
+      12px ui-monospace,
+      monospace;
+  }
+  .session-log-message {
+    font: 13px/1.5 system-ui;
+    -webkit-line-clamp: 7;
+  }
+  .session-log-expand {
+    width: 20px;
+    height: 20px;
+  }
+  .role-user strong {
+    color: #245a92;
+  }
+  [data-track='context'] strong,
+  [data-track='inference'] strong {
+    color: #68488a;
+  }
+  time {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  [data-log-phase='call'] .session-log-phase {
+    color: #31699c;
+  }
+  [data-log-phase='result'] .session-log-phase {
+    color: #427564;
+  }
+}
+@container (max-width: 700px) {
+  .details-content > .thread-tools {
+    .thread-source,
+    .thread-search {
+      min-width: 0;
+      flex: 1;
+    }
+    svg {
+      flex: none;
+    }
+    input,
+    select {
+      flex: 1;
+      max-width: 100%;
+    }
+    .thread-categories {
+      flex: 1 0 100%;
+      order: 1;
+      justify-content: space-between;
+      gap: 0;
+    }
+    button {
+      padding: 5px;
+    }
+  }
+  .details-content > .thread-tools + .session-log .role-tool {
+    .session-log-entry-heading {
+      display: grid;
+      grid-template-columns: 20px 54px minmax(0, 1fr) 18% max-content;
+      grid-template-areas:
+        'expand label label source phase'
+        'time time preview preview duration';
+      row-gap: 2px;
+    }
+    .session-log-expand {
+      grid-area: expand;
+    }
+    .session-log-focus {
+      grid-area: label;
+      max-width: none;
+    }
+    .session-log-source {
+      grid-area: source;
+      max-width: none;
+    }
+    .session-log-phase {
+      grid-area: phase;
+    }
+    time {
+      grid-area: time;
+      margin-left: 0;
+    }
+    .session-log-duration {
+      grid-area: duration;
+    }
+    .session-log-tool-preview {
+      display: block;
+      grid-area: preview;
+    }
+  }
+}
